@@ -21,6 +21,11 @@ pub struct PlaylistImportStrings {
     pub servers_title: SharedString,
     pub folder_show: SharedString,
     pub folder_hide: SharedString,
+    pub export_tooltip: SharedString,
+    pub export_nothing: SharedString,
+    pub exported_t: SharedString,
+    pub exported_some_t: SharedString,
+    pub export_failed_t: SharedString,
 }
 
 impl PlaylistImportStrings {
@@ -34,6 +39,20 @@ impl PlaylistImportStrings {
                 &total.to_string(),
             ],
         )
+    }
+    pub fn exported(&self, tracks: usize) -> String {
+        fill(&self.exported_t, &[&tracks.to_string()])
+    }
+
+    pub fn exported_some(&self, written: usize, total: usize) -> String {
+        fill(
+            &self.exported_some_t,
+            &[&written.to_string(), &total.to_string()],
+        )
+    }
+
+    pub fn export_failed(&self, error: &str) -> String {
+        fill(&self.export_failed_t, &[error])
     }
 }
 
@@ -91,6 +110,15 @@ static EN: PlaylistImportStrings = PlaylistImportStrings {
     servers_title: SharedString::new_static("Servers"),
     folder_show: SharedString::new_static("Show playlist files from your music folders"),
     folder_hide: SharedString::new_static("Hide playlist files from your music folders"),
+    export_tooltip: SharedString::new_static("Save as a playlist file"),
+    export_nothing: SharedString::new_static(
+        "Nothing to save: tracks from servers and CUE sheets can't go into a playlist file.",
+    ),
+    exported_t: SharedString::new_static("Playlist file saved · tracks: {}"),
+    exported_some_t: SharedString::new_static(
+        "Playlist file saved · tracks: {} of {}. Tracks from servers and CUE sheets can't go into a playlist file.",
+    ),
+    export_failed_t: SharedString::new_static("Couldn't save the playlist file: {}"),
 };
 
 static ZH: PlaylistImportStrings = PlaylistImportStrings {
@@ -118,6 +146,15 @@ static ZH: PlaylistImportStrings = PlaylistImportStrings {
     servers_title: SharedString::new_static("服务器"),
     folder_show: SharedString::new_static("显示音乐文件夹中的播放列表文件"),
     folder_hide: SharedString::new_static("隐藏音乐文件夹中的播放列表文件"),
+    export_tooltip: SharedString::new_static("保存为播放列表文件"),
+    export_nothing: SharedString::new_static(
+        "没有可保存的内容：来自服务器和 CUE 文件的曲目无法写入播放列表文件。",
+    ),
+    exported_t: SharedString::new_static("播放列表文件已保存 · 曲目：{}"),
+    exported_some_t: SharedString::new_static(
+        "播放列表文件已保存 · 曲目：{}/{}。来自服务器和 CUE 文件的曲目无法写入播放列表文件。",
+    ),
+    export_failed_t: SharedString::new_static("无法保存播放列表文件：{}"),
 };
 
 static PT: PlaylistImportStrings = PlaylistImportStrings {
@@ -147,6 +184,15 @@ static PT: PlaylistImportStrings = PlaylistImportStrings {
     servers_title: SharedString::new_static("Servidores"),
     folder_show: SharedString::new_static("Mostrar arquivos de playlist das suas pastas de música"),
     folder_hide: SharedString::new_static("Ocultar arquivos de playlist das suas pastas de música"),
+    export_tooltip: SharedString::new_static("Salvar como arquivo de playlist"),
+    export_nothing: SharedString::new_static(
+        "Nada para salvar: faixas de servidores e de folhas CUE não podem ir para um arquivo de playlist.",
+    ),
+    exported_t: SharedString::new_static("Arquivo de playlist salvo · faixas: {}"),
+    exported_some_t: SharedString::new_static(
+        "Arquivo de playlist salvo · faixas: {} de {}. Faixas de servidores e de folhas CUE não podem ir para um arquivo de playlist.",
+    ),
+    export_failed_t: SharedString::new_static("Não foi possível salvar o arquivo de playlist: {}"),
 };
 
 static RU: PlaylistImportStrings = PlaylistImportStrings {
@@ -174,6 +220,15 @@ static RU: PlaylistImportStrings = PlaylistImportStrings {
     servers_title: SharedString::new_static("Серверы"),
     folder_show: SharedString::new_static("Показать файлы плейлистов из папок с музыкой"),
     folder_hide: SharedString::new_static("Скрыть файлы плейлистов из папок с музыкой"),
+    export_tooltip: SharedString::new_static("Сохранить в файл плейлиста"),
+    export_nothing: SharedString::new_static(
+        "Нечего сохранять: треки с серверов и из CUE-листов нельзя записать в файл плейлиста.",
+    ),
+    exported_t: SharedString::new_static("Файл плейлиста сохранён · треков: {}"),
+    exported_some_t: SharedString::new_static(
+        "Файл плейлиста сохранён · треков: {} из {}. Треки с серверов и из CUE-листов нельзя записать в файл плейлиста.",
+    ),
+    export_failed_t: SharedString::new_static("Не удалось сохранить файл плейлиста: {}"),
 };
 
 static JA: PlaylistImportStrings = PlaylistImportStrings {
@@ -203,6 +258,15 @@ static JA: PlaylistImportStrings = PlaylistImportStrings {
     servers_title: SharedString::new_static("サーバー"),
     folder_show: SharedString::new_static("音楽フォルダ内のプレイリストファイルを表示"),
     folder_hide: SharedString::new_static("音楽フォルダ内のプレイリストファイルを非表示"),
+    export_tooltip: SharedString::new_static("プレイリストファイルとして保存"),
+    export_nothing: SharedString::new_static(
+        "保存できるものがありません：サーバーのトラックと CUE シートのトラックはプレイリストファイルに書き出せません。",
+    ),
+    exported_t: SharedString::new_static("プレイリストファイルを保存しました · トラック：{}"),
+    exported_some_t: SharedString::new_static(
+        "プレイリストファイルを保存しました · トラック：{} / {}。サーバーのトラックと CUE シートのトラックはプレイリストファイルに書き出せません。",
+    ),
+    export_failed_t: SharedString::new_static("プレイリストファイルを保存できませんでした：{}"),
 };
 
 static DE: PlaylistImportStrings = PlaylistImportStrings {
@@ -232,6 +296,17 @@ static DE: PlaylistImportStrings = PlaylistImportStrings {
     servers_title: SharedString::new_static("Server"),
     folder_show: SharedString::new_static("Playlist-Dateien aus deinen Musikordnern anzeigen"),
     folder_hide: SharedString::new_static("Playlist-Dateien aus deinen Musikordnern ausblenden"),
+    export_tooltip: SharedString::new_static("Als Playlist-Datei speichern"),
+    export_nothing: SharedString::new_static(
+        "Nichts zu speichern: Titel von Servern und aus CUE-Sheets können nicht in eine Playlist-Datei.",
+    ),
+    exported_t: SharedString::new_static("Playlist-Datei gespeichert · Titel: {}"),
+    exported_some_t: SharedString::new_static(
+        "Playlist-Datei gespeichert · Titel: {} von {}. Titel von Servern und aus CUE-Sheets können nicht in eine Playlist-Datei.",
+    ),
+    export_failed_t: SharedString::new_static(
+        "Die Playlist-Datei konnte nicht gespeichert werden: {}",
+    ),
 };
 
 static FR: PlaylistImportStrings = PlaylistImportStrings {
@@ -265,6 +340,17 @@ static FR: PlaylistImportStrings = PlaylistImportStrings {
     folder_hide: SharedString::new_static(
         "Masquer les fichiers de playlist de vos dossiers de musique",
     ),
+    export_tooltip: SharedString::new_static("Enregistrer comme fichier de playlist"),
+    export_nothing: SharedString::new_static(
+        "Rien à enregistrer : les pistes des serveurs et des feuilles CUE ne peuvent pas aller dans un fichier de playlist.",
+    ),
+    exported_t: SharedString::new_static("Fichier de playlist enregistré · pistes : {}"),
+    exported_some_t: SharedString::new_static(
+        "Fichier de playlist enregistré · pistes : {} sur {}. Les pistes des serveurs et des feuilles CUE ne peuvent pas aller dans un fichier de playlist.",
+    ),
+    export_failed_t: SharedString::new_static(
+        "Impossible d’enregistrer le fichier de playlist : {}",
+    ),
 };
 
 static KO: PlaylistImportStrings = PlaylistImportStrings {
@@ -292,6 +378,15 @@ static KO: PlaylistImportStrings = PlaylistImportStrings {
     servers_title: SharedString::new_static("서버"),
     folder_show: SharedString::new_static("음악 폴더의 재생목록 파일 표시"),
     folder_hide: SharedString::new_static("음악 폴더의 재생목록 파일 숨기기"),
+    export_tooltip: SharedString::new_static("재생목록 파일로 저장"),
+    export_nothing: SharedString::new_static(
+        "저장할 항목이 없습니다: 서버와 CUE 시트의 트랙은 재생목록 파일에 넣을 수 없습니다.",
+    ),
+    exported_t: SharedString::new_static("재생목록 파일을 저장했습니다 · 트랙: {}"),
+    exported_some_t: SharedString::new_static(
+        "재생목록 파일을 저장했습니다 · 트랙: {}/{}. 서버와 CUE 시트의 트랙은 재생목록 파일에 넣을 수 없습니다.",
+    ),
+    export_failed_t: SharedString::new_static("재생목록 파일을 저장할 수 없습니다: {}"),
 };
 
 static IT: PlaylistImportStrings = PlaylistImportStrings {
@@ -321,6 +416,15 @@ static IT: PlaylistImportStrings = PlaylistImportStrings {
     folder_hide: SharedString::new_static(
         "Nascondi i file di playlist delle tue cartelle musicali",
     ),
+    export_tooltip: SharedString::new_static("Salva come file di playlist"),
+    export_nothing: SharedString::new_static(
+        "Niente da salvare: le tracce dei server e dei fogli CUE non possono finire in un file di playlist.",
+    ),
+    exported_t: SharedString::new_static("File di playlist salvato · tracce: {}"),
+    exported_some_t: SharedString::new_static(
+        "File di playlist salvato · tracce: {} di {}. Le tracce dei server e dei fogli CUE non possono finire in un file di playlist.",
+    ),
+    export_failed_t: SharedString::new_static("Impossibile salvare il file di playlist: {}"),
 };
 
 static TR: PlaylistImportStrings = PlaylistImportStrings {
@@ -352,6 +456,15 @@ static TR: PlaylistImportStrings = PlaylistImportStrings {
     folder_hide: SharedString::new_static(
         "Müzik klasörlerinizdeki çalma listesi dosyalarını gizle",
     ),
+    export_tooltip: SharedString::new_static("Çalma listesi dosyası olarak kaydet"),
+    export_nothing: SharedString::new_static(
+        "Kaydedilecek bir şey yok: sunuculardaki ve CUE sayfalarındaki parçalar çalma listesi dosyasına yazılamaz.",
+    ),
+    exported_t: SharedString::new_static("Çalma listesi dosyası kaydedildi · parça: {}"),
+    exported_some_t: SharedString::new_static(
+        "Çalma listesi dosyası kaydedildi · parça: {}/{}. Sunuculardaki ve CUE sayfalarındaki parçalar çalma listesi dosyasına yazılamaz.",
+    ),
+    export_failed_t: SharedString::new_static("Çalma listesi dosyası kaydedilemedi: {}"),
 };
 
 static PL: PlaylistImportStrings = PlaylistImportStrings {
@@ -379,6 +492,15 @@ static PL: PlaylistImportStrings = PlaylistImportStrings {
     servers_title: SharedString::new_static("Serwery"),
     folder_show: SharedString::new_static("Pokaż pliki playlist z folderów z muzyką"),
     folder_hide: SharedString::new_static("Ukryj pliki playlist z folderów z muzyką"),
+    export_tooltip: SharedString::new_static("Zapisz jako plik playlisty"),
+    export_nothing: SharedString::new_static(
+        "Nie ma czego zapisać: utworów z serwerów i z arkuszy CUE nie da się zapisać w pliku playlisty.",
+    ),
+    exported_t: SharedString::new_static("Zapisano plik playlisty · utwory: {}"),
+    exported_some_t: SharedString::new_static(
+        "Zapisano plik playlisty · utwory: {} z {}. Utworów z serwerów i z arkuszy CUE nie da się zapisać w pliku playlisty.",
+    ),
+    export_failed_t: SharedString::new_static("Nie udało się zapisać pliku playlisty: {}"),
 };
 
 static NL: PlaylistImportStrings = PlaylistImportStrings {
@@ -408,6 +530,15 @@ static NL: PlaylistImportStrings = PlaylistImportStrings {
     servers_title: SharedString::new_static("Servers"),
     folder_show: SharedString::new_static("Afspeellijstbestanden uit je muziekmappen tonen"),
     folder_hide: SharedString::new_static("Afspeellijstbestanden uit je muziekmappen verbergen"),
+    export_tooltip: SharedString::new_static("Opslaan als afspeellijstbestand"),
+    export_nothing: SharedString::new_static(
+        "Niets op te slaan: nummers van servers en uit CUE-sheets kunnen niet in een afspeellijstbestand.",
+    ),
+    exported_t: SharedString::new_static("Afspeellijstbestand opgeslagen · nummers: {}"),
+    exported_some_t: SharedString::new_static(
+        "Afspeellijstbestand opgeslagen · nummers: {} van {}. Nummers van servers en uit CUE-sheets kunnen niet in een afspeellijstbestand.",
+    ),
+    export_failed_t: SharedString::new_static("Kan het afspeellijstbestand niet opslaan: {}"),
 };
 
 static UK: PlaylistImportStrings = PlaylistImportStrings {
@@ -435,6 +566,15 @@ static UK: PlaylistImportStrings = PlaylistImportStrings {
     servers_title: SharedString::new_static("Сервери"),
     folder_show: SharedString::new_static("Показати файли плейлистів із папок з музикою"),
     folder_hide: SharedString::new_static("Сховати файли плейлистів із папок з музикою"),
+    export_tooltip: SharedString::new_static("Зберегти у файл плейлиста"),
+    export_nothing: SharedString::new_static(
+        "Нічого зберігати: треки із серверів і з CUE-аркушів не можна записати у файл плейлиста.",
+    ),
+    exported_t: SharedString::new_static("Файл плейлиста збережено · треків: {}"),
+    exported_some_t: SharedString::new_static(
+        "Файл плейлиста збережено · треків: {} із {}. Треки із серверів і з CUE-аркушів не можна записати у файл плейлиста.",
+    ),
+    export_failed_t: SharedString::new_static("Не вдалося зберегти файл плейлиста: {}"),
 };
 
 static VI: PlaylistImportStrings = PlaylistImportStrings {
@@ -464,6 +604,15 @@ static VI: PlaylistImportStrings = PlaylistImportStrings {
     servers_title: SharedString::new_static("Máy chủ"),
     folder_show: SharedString::new_static("Hiện tệp danh sách phát trong thư mục nhạc của bạn"),
     folder_hide: SharedString::new_static("Ẩn tệp danh sách phát trong thư mục nhạc của bạn"),
+    export_tooltip: SharedString::new_static("Lưu thành tệp danh sách phát"),
+    export_nothing: SharedString::new_static(
+        "Không có gì để lưu: bản nhạc từ máy chủ và từ tệp CUE không thể ghi vào tệp danh sách phát.",
+    ),
+    exported_t: SharedString::new_static("Đã lưu tệp danh sách phát · bản nhạc: {}"),
+    exported_some_t: SharedString::new_static(
+        "Đã lưu tệp danh sách phát · bản nhạc: {}/{}. Bản nhạc từ máy chủ và từ tệp CUE không thể ghi vào tệp danh sách phát.",
+    ),
+    export_failed_t: SharedString::new_static("Không lưu được tệp danh sách phát: {}"),
 };
 
 static ID: PlaylistImportStrings = PlaylistImportStrings {
@@ -491,6 +640,15 @@ static ID: PlaylistImportStrings = PlaylistImportStrings {
     servers_title: SharedString::new_static("Server"),
     folder_show: SharedString::new_static("Tampilkan file playlist dari folder musik Anda"),
     folder_hide: SharedString::new_static("Sembunyikan file playlist dari folder musik Anda"),
+    export_tooltip: SharedString::new_static("Simpan sebagai file playlist"),
+    export_nothing: SharedString::new_static(
+        "Tidak ada yang bisa disimpan: trek dari server dan dari lembar CUE tidak bisa dimasukkan ke file playlist.",
+    ),
+    exported_t: SharedString::new_static("File playlist disimpan · trek: {}"),
+    exported_some_t: SharedString::new_static(
+        "File playlist disimpan · trek: {} dari {}. Trek dari server dan dari lembar CUE tidak bisa dimasukkan ke file playlist.",
+    ),
+    export_failed_t: SharedString::new_static("Tidak dapat menyimpan file playlist: {}"),
 };
 
 static TH: PlaylistImportStrings = PlaylistImportStrings {
@@ -518,6 +676,15 @@ static TH: PlaylistImportStrings = PlaylistImportStrings {
     servers_title: SharedString::new_static("เซิร์ฟเวอร์"),
     folder_show: SharedString::new_static("แสดงไฟล์เพลย์ลิสต์จากโฟลเดอร์เพลงของคุณ"),
     folder_hide: SharedString::new_static("ซ่อนไฟล์เพลย์ลิสต์จากโฟลเดอร์เพลงของคุณ"),
+    export_tooltip: SharedString::new_static("บันทึกเป็นไฟล์เพลย์ลิสต์"),
+    export_nothing: SharedString::new_static(
+        "ไม่มีอะไรให้บันทึก: แทร็กจากเซิร์ฟเวอร์และจากไฟล์ CUE ใส่ในไฟล์เพลย์ลิสต์ไม่ได้",
+    ),
+    exported_t: SharedString::new_static("บันทึกไฟล์เพลย์ลิสต์แล้ว · แทร็ก: {}"),
+    exported_some_t: SharedString::new_static(
+        "บันทึกไฟล์เพลย์ลิสต์แล้ว · แทร็ก: {}/{} แทร็กจากเซิร์ฟเวอร์และจากไฟล์ CUE ใส่ในไฟล์เพลย์ลิสต์ไม่ได้",
+    ),
+    export_failed_t: SharedString::new_static("บันทึกไฟล์เพลย์ลิสต์ไม่ได้: {}"),
 };
 
 static CS: PlaylistImportStrings = PlaylistImportStrings {
@@ -545,6 +712,15 @@ static CS: PlaylistImportStrings = PlaylistImportStrings {
     servers_title: SharedString::new_static("Servery"),
     folder_show: SharedString::new_static("Zobrazit soubory playlistů z vašich hudebních složek"),
     folder_hide: SharedString::new_static("Skrýt soubory playlistů z vašich hudebních složek"),
+    export_tooltip: SharedString::new_static("Uložit jako soubor playlistu"),
+    export_nothing: SharedString::new_static(
+        "Není co uložit: skladby ze serverů a z CUE listů nelze zapsat do souboru playlistu.",
+    ),
+    exported_t: SharedString::new_static("Soubor playlistu uložen · skladby: {}"),
+    exported_some_t: SharedString::new_static(
+        "Soubor playlistu uložen · skladby: {} z {}. Skladby ze serverů a z CUE listů nelze zapsat do souboru playlistu.",
+    ),
+    export_failed_t: SharedString::new_static("Soubor playlistu se nepodařilo uložit: {}"),
 };
 
 static SV: PlaylistImportStrings = PlaylistImportStrings {
@@ -572,6 +748,15 @@ static SV: PlaylistImportStrings = PlaylistImportStrings {
     servers_title: SharedString::new_static("Servrar"),
     folder_show: SharedString::new_static("Visa spellistfiler från dina musikmappar"),
     folder_hide: SharedString::new_static("Dölj spellistfiler från dina musikmappar"),
+    export_tooltip: SharedString::new_static("Spara som spellistfil"),
+    export_nothing: SharedString::new_static(
+        "Inget att spara: spår från servrar och från CUE-ark kan inte läggas i en spellistfil.",
+    ),
+    exported_t: SharedString::new_static("Spellistfilen sparades · spår: {}"),
+    exported_some_t: SharedString::new_static(
+        "Spellistfilen sparades · spår: {} av {}. Spår från servrar och från CUE-ark kan inte läggas i en spellistfil.",
+    ),
+    export_failed_t: SharedString::new_static("Det gick inte att spara spellistfilen: {}"),
 };
 
 static HI: PlaylistImportStrings = PlaylistImportStrings {
@@ -599,6 +784,15 @@ static HI: PlaylistImportStrings = PlaylistImportStrings {
     servers_title: SharedString::new_static("सर्वर"),
     folder_show: SharedString::new_static("अपने संगीत फ़ोल्डरों की प्लेलिस्ट फ़ाइलें दिखाएँ"),
     folder_hide: SharedString::new_static("अपने संगीत फ़ोल्डरों की प्लेलिस्ट फ़ाइलें छिपाएँ"),
+    export_tooltip: SharedString::new_static("प्लेलिस्ट फ़ाइल के रूप में सहेजें"),
+    export_nothing: SharedString::new_static(
+        "सहेजने को कुछ नहीं: सर्वर और CUE शीट के ट्रैक प्लेलिस्ट फ़ाइल में नहीं जा सकते।",
+    ),
+    exported_t: SharedString::new_static("प्लेलिस्ट फ़ाइल सहेजी गई · ट्रैक: {}"),
+    exported_some_t: SharedString::new_static(
+        "प्लेलिस्ट फ़ाइल सहेजी गई · ट्रैक: {}/{}। सर्वर और CUE शीट के ट्रैक प्लेलिस्ट फ़ाइल में नहीं जा सकते।",
+    ),
+    export_failed_t: SharedString::new_static("प्लेलिस्ट फ़ाइल सहेजी नहीं जा सकी: {}"),
 };
 
 static ES: PlaylistImportStrings = PlaylistImportStrings {
@@ -628,6 +822,15 @@ static ES: PlaylistImportStrings = PlaylistImportStrings {
     servers_title: SharedString::new_static("Servidores"),
     folder_show: SharedString::new_static("Mostrar archivos de lista de tus carpetas de música"),
     folder_hide: SharedString::new_static("Ocultar archivos de lista de tus carpetas de música"),
+    export_tooltip: SharedString::new_static("Guardar como archivo de lista"),
+    export_nothing: SharedString::new_static(
+        "Nada que guardar: las pistas de servidores y de hojas CUE no pueden ir en un archivo de lista.",
+    ),
+    exported_t: SharedString::new_static("Archivo de lista guardado · pistas: {}"),
+    exported_some_t: SharedString::new_static(
+        "Archivo de lista guardado · pistas: {} de {}. Las pistas de servidores y de hojas CUE no pueden ir en un archivo de lista.",
+    ),
+    export_failed_t: SharedString::new_static("No se pudo guardar el archivo de lista: {}"),
 };
 
 #[cfg(test)]

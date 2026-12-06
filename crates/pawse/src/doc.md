@@ -1465,7 +1465,8 @@ Owner's calls; ask before changing.
   loading on the card.
 - Playlist files: a one-time import of picked files or whole folders, plus folder
   playlists, read-only mirrors of the files in the music folders, hidden by default behind
-  a button on the Playlists tab. No export, no XSPF, WPL or `.fpl`. Unmatched entries are
+  a button on the Playlists tab. Export of Liked and own playlists writes `.m3u8` only,
+  skipping server and cue tracks. No XSPF, WPL or `.fpl`. Unmatched entries are
   skipped; the fallback match is the folded path and the unique path tail, never
   `#EXTINF` artist and title. A same-name import merges like a server's; an entry for a
   cue image adds the whole disc.

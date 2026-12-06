@@ -81,8 +81,8 @@ struct PlaylistRowParams {
 const PLAYLISTS_GAP: f32 = 12.;
 const PLAYLIST_ROW_HEIGHT: f32 = 48.;
 const ROW_ACTION_SIZE: f32 = 28.;
-const ACTIONS_HEIGHT: f32 = 40.;
-const ACTIONS_PADDING: f32 = 8.;
+pub(crate) const ACTIONS_HEIGHT: f32 = 40.;
+pub(crate) const ACTIONS_PADDING: f32 = 8.;
 
 pub struct PlaylistsView {
     playlists_all: Vec<music_library::PlaylistSummary>,

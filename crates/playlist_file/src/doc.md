@@ -1,19 +1,22 @@
 # playlist_file
 
-Reads `.m3u`, `.m3u8` and `.pls` playlist files into a name and a list of paths, and finds a
-library file for a path that does not match exactly (`PathIndex`). Pure and GPUI-free: no
-database, no network; `read` is the only file access.
+Reads `.m3u`, `.m3u8` and `.pls` playlist files into a name and a list of paths, finds a
+library file for a path that does not match exactly (`PathIndex`), and writes a playlist
+as extended M3U. Pure and GPUI-free: no database, no network; `read` and `write` are the
+only file access.
 
 Not here: turning paths into library items and copying into playlists (`pawse/src/doc.md`,
-"Playlist import" and "Folder playlists"); finding playlist files in music folders
-(`music_indexer/src/doc.md`); the exact path lookup (`music_library/src/doc.md`, "Playlists
-and likes").
+"Playlist import" and "Folder playlists"); which tracks an export takes and the save
+dialog (`pawse/src/library_views/doc.md`, "Liked, playlists, All tracks"); finding
+playlist files in music folders (`music_indexer/src/doc.md`); the exact path lookup
+(`music_library/src/doc.md`, "Playlists and likes").
 
 ## Files
 
 - `parse.rs` — `EXTENSIONS`, `is_playlist`, `Playlist`, `read`, `parse`: decoding, the M3U
   and PLS line rules, entry to path.
 - `path_index.rs` — `PathIndex`: the fallback match of a path against the library's paths.
+- `write.rs` — `Entry`, `render`, `write`: a playlist to extended M3U text and to a file.
 - `lib.rs` — re-exports. `tests.rs` — the tests.
 
 ## Parsing
@@ -49,8 +52,27 @@ The caller tries the exact path first; `PathIndex` is the fallback.
   exists in every album.
 - No extension swapping, no tag lookups.
 
+## Writing
+
+- One format: UTF-8 extended M3U without a byte order mark (a BOM breaks `#EXTM3U`
+  detection in some players), CRLF lines, `#PLAYLIST:` and an `#EXTINF:secs,title` per
+  entry (`-1` when the length is unknown). Line breaks in the name and titles become
+  spaces. The extension is the caller's: `.m3u` with UTF-8 still reads here.
+- An entry is relative to the playlist's folder when it can travel with it: the track is
+  under that folder, or both lie in one of the given roots (the music folders), `..`
+  included. Anything else stays absolute (a playlist on the desktop, another drive),
+  since a `../..` climb out of the library breaks as soon as the file moves.
+- Relative entries use `/` on every system: Windows accepts it, while on Linux and most
+  DAPs `\` is part of a name. Absolute entries keep the platform's form. A relative
+  entry that would read as a directive, a drive or a URI (a colon in its first
+  component: `D:Ream`, `file:x`), or lose its leading space to trimming, gets `./`. A
+  trailing space in a file name is lost to the reader's trimming; not worked around.
+- Entries a line cannot hold (a line break in the path, non-UTF-8, not absolute) are
+  skipped; `render` and `write` return how many were written.
+
 ## Decisions
 
-- Formats: M3U, M3U8 and PLS only. No XSPF, WPL or foobar `.fpl`, and no export.
+- Formats: M3U, M3U8 and PLS read; export writes M3U8 only. No XSPF, WPL or foobar
+  `.fpl`.
 - Unmatched entries are skipped, never added to the library.
 - Fallback matching is the folded path and the unique path tail, nothing based on names.

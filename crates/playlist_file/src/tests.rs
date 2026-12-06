@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use rstest::rstest;
 
-use crate::{PathIndex, is_playlist, parse};
+use crate::{Entry, PathIndex, is_playlist, parse, render};
 
 fn base() -> PathBuf {
     Path::new("/music").join("lists")
@@ -207,4 +207,115 @@ fn the_longest_shared_tail_wins() {
 fn an_unclear_tail_matches_nothing(#[case] wanted: &str) {
     let index = index(&["/m/A/Album/01.flac", "/m/B/Album/01.flac"]);
     assert_eq!(index.find(wanted), None);
+}
+
+fn root() -> PathBuf {
+    if cfg!(windows) {
+        PathBuf::from("C:\\")
+    } else {
+        PathBuf::from("/")
+    }
+}
+
+fn entry(path: PathBuf) -> Entry {
+    Entry {
+        path,
+        title: "Artist - Song".into(),
+        duration_secs: Some(215),
+    }
+}
+
+fn exported(file: &Path, paths: &[PathBuf], roots: &[PathBuf]) -> (Vec<String>, usize) {
+    let entries: Vec<Entry> = paths.iter().cloned().map(entry).collect();
+    let (text, written) = render("Mix", &entries, file, roots);
+    assert_eq!(parse(text.as_bytes(), file).entries, paths);
+    let lines = text
+        .split("\r\n")
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .map(str::to_string)
+        .collect();
+    (lines, written)
+}
+
+#[test]
+fn an_export_is_extended_m3u_with_crlf_lines() {
+    let music = root().join("music");
+    let file = music.join("Mix.m3u8");
+    let entries = [
+        entry(music.join("A").join("01.flac")),
+        Entry {
+            path: music.join("B").join("02.flac"),
+            title: "Two\nlines ".into(),
+            duration_secs: None,
+        },
+    ];
+    let (text, written) = render(" Road\r\ntrip ", &entries, &file, &[]);
+    assert_eq!(written, 2);
+    assert_eq!(
+        text,
+        "#EXTM3U\r\n#PLAYLIST:Road trip\r\n#EXTINF:215,Artist - Song\r\nA/01.flac\r\n#EXTINF:-1,Two lines\r\nB/02.flac\r\n"
+    );
+    let playlist = parse(text.as_bytes(), &file);
+    assert_eq!(playlist.name, "Road trip");
+}
+
+#[test]
+fn tracks_below_the_playlist_are_relative_with_forward_slashes() {
+    let music = root().join("music");
+    let paths = [
+        music.join("Artist").join("Album").join("01 Song.flac"),
+        music.join("Другое").join("02.flac"),
+    ];
+    let (lines, _) = exported(&music.join("Mix.m3u8"), &paths, &[]);
+    assert_eq!(lines, ["Artist/Album/01 Song.flac", "Другое/02.flac"]);
+}
+
+#[test]
+fn a_playlist_inside_the_music_folder_climbs_to_its_tracks() {
+    let music = root().join("music");
+    let file = music.join("Playlists").join("Mix.m3u8");
+    let paths = [music.join("A").join("01.flac")];
+    let (lines, _) = exported(&file, &paths, std::slice::from_ref(&music));
+    assert_eq!(lines, ["../A/01.flac"]);
+}
+
+#[test]
+fn a_playlist_outside_the_music_folder_keeps_absolute_paths() {
+    let music = root().join("music");
+    let file = root().join("Desktop").join("Mix.m3u8");
+    let track = music.join("A").join("01.flac");
+    let (lines, _) = exported(
+        &file,
+        std::slice::from_ref(&track),
+        std::slice::from_ref(&music),
+    );
+    assert_eq!(lines, [track.to_str().unwrap()]);
+}
+
+#[rstest]
+#[case::hash("#1 Hits")]
+#[case::space(" Intro")]
+#[case::drive("D:Ream")]
+#[case::uri("file:x")]
+fn a_relative_entry_that_would_read_as_something_else_gets_a_dot(#[case] folder: &str) {
+    let music = root().join("music");
+    let paths = [music.join(folder).join("01.flac")];
+    let (lines, _) = exported(&music.join("Mix.m3u8"), &paths, &[]);
+    assert_eq!(lines, [format!("./{folder}/01.flac")]);
+}
+
+#[test]
+fn entries_a_line_cannot_hold_are_skipped() {
+    let music = root().join("music");
+    let entries = [
+        entry(music.join("bad\nname.flac")),
+        entry(PathBuf::from("relative.flac")),
+        entry(music.join("ok.flac")),
+    ];
+    let (text, written) = render("Mix", &entries, &music.join("Mix.m3u8"), &[]);
+    assert_eq!(written, 1);
+    assert_eq!(
+        parse(text.as_bytes(), &music.join("Mix.m3u8")).entries,
+        [music.join("ok.flac")]
+    );
 }

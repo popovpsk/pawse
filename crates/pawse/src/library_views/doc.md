@@ -38,6 +38,7 @@ trigger (`main_view/doc.md`).
 - `playlists_view.rs` — Playlists tab: list, create / rename / delete, the folder
   playlists button, Import and AI.
 - `playlist_import.rs` — import dialog: playlist files, then servers.
+- `playlist_export.rs` — saving Liked or a playlist as an `.m3u8` file.
 - `track_row.rs` — shared by the track pages: Liked/playlist columns, the guest-credit
   rule, search haystacks, the unavailable label. `build_artist_map` is used by the queue.
 
@@ -222,6 +223,16 @@ trigger (`main_view/doc.md`).
   server, default mine; the hint under "all" warns that a server admin also gets other
   users' private playlists. What an import does: `pawse/src/doc.md`, "Playlist
   import".
+- Export: a button on an own playlist's header (not folder playlists, not All tracks) and
+  at the right of Liked's top row, which also holds the "Unavailable" label. It saves the
+  whole list in page order, the filter ignored. Only tracks with their own local file go
+  in (`Track::own_file`): a server track has no path a file could keep (a stream URL
+  would carry the server's credentials), a cue piece no way to name its span. Nothing
+  exportable shows a notice instead of the dialog; otherwise a notification gives the
+  count, "N of M" when tracks were skipped. The music folders are the roots for relative
+  entries (`playlist_file/src/doc.md`, "Writing"). A file saved into a music folder
+  becomes a folder playlist after the next scan while those are shown. One save dialog at
+  a time (`PICKING`): on Windows and Linux it does not block the window.
 
 ## View menu
 

@@ -8,7 +8,9 @@ use gpui::{
     div, px, rems, size,
 };
 use gpui_component::{
-    VirtualListScrollHandle, h_flex,
+    Icon, VirtualListScrollHandle,
+    button::{Button, ButtonVariants},
+    h_flex,
     scroll::{ScrollableElement, ScrollbarAxis},
     v_flex, v_virtual_list,
 };
@@ -20,10 +22,13 @@ use crate::track_list::{
 };
 use nucleo_matcher::{Config, Matcher};
 use ui_components::cover_thumb::cover_thumb;
+use ui_resources::i18n::playlist_import_strings;
 
 use crate::fuzzy::fuzzy_sorted;
 use crate::library_service::LibraryEvent;
 use crate::library_views::albums_view::no_matches;
+use crate::library_views::playlist_export;
+use crate::library_views::playlists_view::{ACTIONS_HEIGHT, ACTIONS_PADDING};
 use crate::library_views::track_row::{
     CoverTrackRow, TITLE_MIN_WIDTH, TrackListPrefs, TrackNames, build_haystacks, track_columns,
     unavailable_label,
@@ -335,14 +340,40 @@ impl Render for LikedView {
         v_flex()
             .size_full()
             .relative()
-            .children(self.unavailable.clone().map(|label| {
-                div()
-                    .px_4()
-                    .pt_2()
-                    .text_sm()
-                    .text_color(muted_fg)
-                    .child(label)
-            }))
+            .child(
+                h_flex()
+                    .w_full()
+                    .h(px(ACTIONS_HEIGHT))
+                    .flex_shrink_0()
+                    .pl_4()
+                    .pr(px(ACTIONS_PADDING))
+                    .gap_2()
+                    .items_center()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .text_sm()
+                            .text_color(muted_fg)
+                            .children(self.unavailable.clone()),
+                    )
+                    .child(
+                        Button::new("liked-export")
+                            .ghost()
+                            .rounded_full()
+                            .icon(Icon::default().path("icons/export.svg"))
+                            .tooltip(playlist_import_strings().export_tooltip.clone())
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                playlist_export::start(
+                                    &tr().tab_liked,
+                                    &this.tracks_all,
+                                    &this.names.artists,
+                                    window,
+                                    cx,
+                                );
+                            })),
+                    ),
+            )
             .child(
                 v_virtual_list(
                     cx.entity().clone(),

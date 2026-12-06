@@ -8,7 +8,9 @@ use gpui::{
     div, px, rems, size, svg,
 };
 use gpui_component::{
-    VirtualListScrollHandle, h_flex,
+    Icon, VirtualListScrollHandle,
+    button::{Button, ButtonVariants},
+    h_flex,
     scroll::{ScrollableElement, ScrollbarAxis},
     v_flex, v_virtual_list,
 };
@@ -20,10 +22,12 @@ use crate::track_list::{
 };
 use nucleo_matcher::{Config, Matcher};
 use ui_components::cover_thumb::cover_thumb;
+use ui_resources::i18n::playlist_import_strings;
 
 use crate::fuzzy::fuzzy_sorted;
 use crate::library_service::{LibraryEvent, LibraryService};
 use crate::library_views::albums_view::no_matches;
+use crate::library_views::playlist_export;
 use crate::library_views::track_row::{
     CoverTrackRow, TITLE_MIN_WIDTH, TrackListPrefs, TrackNames, build_haystacks, track_columns,
     unavailable_label,
@@ -350,6 +354,7 @@ impl Render for PlaylistTracksView {
         let p = PlaylistTrackRowParams {
             source: self.source,
             editable: self.editable,
+            exportable: self.editable && matches!(self.source, QueueSource::Playlist(_)),
             border,
             list_hover,
             muted,
@@ -391,6 +396,9 @@ impl Render for PlaylistTracksView {
                                     .children(view.unavailable.clone().map(|label| {
                                         div().text_sm().text_color(muted_fg).child(label)
                                     }))
+                                    .when(p.exportable, |header| {
+                                        header.child(div().flex_1()).child(export_button(cx))
+                                    })
                                     .into_any_element(),
                                 Item::Track(track_ix) => playlist_track_row(view, track_ix, &p, cx),
                             })
@@ -402,6 +410,23 @@ impl Render for PlaylistTracksView {
             )
             .scrollbar(&self.scroll_handle, ScrollbarAxis::Vertical)
     }
+}
+
+fn export_button(cx: &mut Context<PlaylistTracksView>) -> Button {
+    Button::new("playlist-export")
+        .ghost()
+        .rounded_full()
+        .icon(Icon::default().path("icons/export.svg"))
+        .tooltip(playlist_import_strings().export_tooltip.clone())
+        .on_click(cx.listener(|this, _, window, cx| {
+            playlist_export::start(
+                &this.name,
+                &this.tracks_all,
+                &this.names.artists,
+                window,
+                cx,
+            );
+        }))
 }
 
 fn load_tracks(source: QueueSource, library: &LibraryService) -> Vec<Rc<music_library::Track>> {
@@ -416,6 +441,7 @@ fn load_tracks(source: QueueSource, library: &LibraryService) -> Vec<Rc<music_li
 struct PlaylistTrackRowParams {
     source: QueueSource,
     editable: bool,
+    exportable: bool,
     border: gpui::Hsla,
     list_hover: gpui::Hsla,
     muted: gpui::Hsla,
