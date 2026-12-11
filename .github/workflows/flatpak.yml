@@ -228,6 +228,7 @@ jobs:
             echo "dl/$slug -> *$suffix"
           done <<'SLUGS'
           macos-arm64|aarch64.dmg
+          macos-x64|x64.dmg
           windows-x64|x64-setup.exe
           windows-arm64|arm64-installer.exe
           windows-x64-portable|x64-portable.zip

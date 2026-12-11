@@ -66,8 +66,12 @@ fn select_asset(assets: &[Asset]) -> Option<&Asset> {
 }
 
 #[cfg(any(target_os = "macos", test))]
-fn macos_asset(name: &str) -> bool {
-    name.ends_with(".dmg")
+fn macos_asset(name: &str, arch: &str) -> bool {
+    match arch {
+        "aarch64" => name.ends_with("_aarch64.dmg"),
+        "x86_64" => name.ends_with("_x64.dmg"),
+        _ => false,
+    }
 }
 
 #[cfg(any(target_os = "windows", test))]
@@ -86,7 +90,7 @@ fn linux_asset(name: &str, arch: &str) -> bool {
 
 #[cfg(target_os = "macos")]
 fn asset_matches(name: &str) -> bool {
-    macos_asset(name)
+    macos_asset(name, std::env::consts::ARCH)
 }
 
 #[cfg(target_os = "windows")]
@@ -113,6 +117,7 @@ mod tests {
         "pawse_1.0.0_aarch64.AppImage",
         "pawse_1.0.0_aarch64.AppImage.zsync",
         "Pawse_1.0.0_aarch64.dmg",
+        "Pawse_1.0.0_x64.dmg",
         "pawse_1.0.0_amd64.deb",
         "pawse_1.0.0_arm64-installer.exe",
         "pawse_1.0.0_arm64-portable.zip",
@@ -167,8 +172,23 @@ mod tests {
     }
 
     #[test]
-    fn macos_picks_the_only_dmg() {
-        assert_eq!(only_match(macos_asset), "Pawse_1.0.0_aarch64.dmg");
+    fn macos_picks_the_dmg_for_its_arch() {
+        assert_eq!(
+            only_match(|name| macos_asset(name, "aarch64")),
+            "Pawse_1.0.0_aarch64.dmg"
+        );
+        assert_eq!(
+            only_match(|name| macos_asset(name, "x86_64")),
+            "Pawse_1.0.0_x64.dmg"
+        );
+    }
+
+    #[test]
+    fn legacy_macos_clients_still_get_the_arm64_dmg() {
+        let mut names: Vec<&str> = RELEASE_ASSETS.to_vec();
+        names.sort_by_key(|name| name.to_lowercase());
+        let first_dmg = names.iter().find(|name| name.ends_with(".dmg"));
+        assert_eq!(first_dmg, Some(&"Pawse_1.0.0_aarch64.dmg"));
     }
 
     #[test]

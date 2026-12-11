@@ -69,6 +69,8 @@ jobs:
     name: Bundle (${{ matrix.label }})
     needs: test
     runs-on: ${{ matrix.os }}
+    env:
+      OUT_DIR: ${{ matrix.target && format('target/{0}/release', matrix.target) || 'target/release' }}
     strategy:
       fail-fast: false
       matrix:
@@ -76,6 +78,14 @@ jobs:
           - label: macos-arm64
             os: macos-26
             formats: dmg
+            mac_arch: arm64
+            dmg_suffix: _aarch64.dmg
+          - label: macos-x86_64
+            os: macos-26
+            target: x86_64-apple-darwin
+            formats: dmg
+            mac_arch: x86_64
+            dmg_suffix: _x64.dmg
           - label: windows-x86_64
             os: windows-latest
             formats: nsis
@@ -140,6 +150,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: stable
+          targets: ${{ matrix.target }}
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
@@ -167,14 +178,27 @@ jobs:
           LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}
           LASTFM_API_SECRET: ${{ secrets.LASTFM_API_SECRET }}
           DISCORD_CLIENT_ID: ${{ secrets.DISCORD_CLIENT_ID }}
-        run: cargo build --release -p pawse
+        run: cargo build --release -p pawse ${{ matrix.target && format('--target {0}', matrix.target) || '' }}
+
+      - name: Verify the macOS binary architecture
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          MAC_ARCH: ${{ matrix.mac_arch }}
+        run: |
+          archs="$(lipo -archs "$OUT_DIR/pawse")"
+          echo "$OUT_DIR/pawse: $archs"
+          if [ -z "$MAC_ARCH" ] || [ "$archs" != "$MAC_ARCH" ]; then
+            echo "::error::expected a $MAC_ARCH-only binary, got '$archs'"
+            exit 1
+          fi
 
       - name: Verify the release binary keeps the updater
         shell: bash
         run: |
-          bin=target/release/pawse
+          bin="$OUT_DIR/pawse"
           if [ "$RUNNER_OS" = "Windows" ]; then
-            bin=target/release/pawse.exe
+            bin="$OUT_DIR/pawse.exe"
           fi
           cargo tree -p pawse -e normal -f '{p} {f}' | grep 'updater v' || true
           hits=$(LC_ALL=C tr -c '[:print:]' '\n' < "$bin" | grep -c 'pawse-updater' || true)
@@ -249,7 +273,7 @@ jobs:
           LASTFM_API_SECRET: ${{ secrets.LASTFM_API_SECRET }}
           DISCORD_CLIENT_ID: ${{ secrets.DISCORD_CLIENT_ID }}
           LDAI_UPDATE_INFORMATION: ${{ matrix.update_info }}
-        run: cargo packager --release --formats ${{ matrix.formats }} --verbose
+        run: cargo packager --release ${{ matrix.target && format('--target {0}', matrix.target) || '' }} --formats ${{ matrix.formats }} --verbose
 
       - name: Verify AppImage file modes
         if: runner.os == 'Linux'
@@ -300,7 +324,7 @@ jobs:
         run: |
           if [ -z "$APPLE_CERTIFICATE" ]; then exit 0; fi
           shopt -s nullglob
-          for dmg in target/release/*.dmg; do
+          for dmg in "$OUT_DIR"/*.dmg; do
             tmp="${dmg%.dmg}.repacked.dmg"
             hdiutil convert "$dmg" -format UDZO -o "$tmp"
             mv -f "$tmp" "$dmg"
@@ -313,18 +337,41 @@ jobs:
           mkdir -p dist
           shopt -s nullglob
           for f in \
-            target/release/*.dmg \
-            target/release/*.AppImage \
-            target/release/*.AppImage.zsync \
-            target/release/*.deb \
-            target/release/*-setup.exe \
-            target/release/nsis/*-setup.exe; do
+            "$OUT_DIR"/*.dmg \
+            "$OUT_DIR"/*.AppImage \
+            "$OUT_DIR"/*.AppImage.zsync \
+            "$OUT_DIR"/*.deb \
+            "$OUT_DIR"/*-setup.exe \
+            "$OUT_DIR"/nsis/*-setup.exe; do
             cp "$f" dist/
           done
           for f in dist/*_arm64-setup.exe; do
             mv "$f" "${f%_arm64-setup.exe}_arm64-installer.exe"
           done
           ls -la dist
+
+      - name: Verify the dmg name and app architecture
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          MAC_ARCH: ${{ matrix.mac_arch }}
+          DMG_SUFFIX: ${{ matrix.dmg_suffix }}
+        run: |
+          shopt -s nullglob
+          dmgs=(dist/*.dmg)
+          if [ "${#dmgs[@]}" -ne 1 ] || [ -z "$DMG_SUFFIX" ] || [[ "${dmgs[0]}" != *"$DMG_SUFFIX" ]]; then
+            echo "::error::expected exactly one dmg ending in '$DMG_SUFFIX', got: ${dmgs[*]:-none}"
+            exit 1
+          fi
+          mnt="$(mktemp -d)"
+          hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "${dmgs[0]}"
+          archs="$(lipo -archs "$mnt/Pawse.app/Contents/MacOS/pawse")"
+          hdiutil detach "$mnt"
+          echo "${dmgs[0]}: $archs"
+          if [ "$archs" != "$MAC_ARCH" ]; then
+            echo "::error::${dmgs[0]} carries a '$archs' app, expected $MAC_ARCH"
+            exit 1
+          fi
 
       - name: Collect pacman archive
         if: runner.os == 'Linux'
@@ -469,11 +516,19 @@ jobs:
             exit 1
           fi
           dmgs=(artifacts/*.dmg)
-          if [ "${#dmgs[@]}" -gt 1 ]; then
-            echo "::error::Shipped updaters match .dmg by suffix alone; a second dmg would be picked by sort order, not by architecture. Found: ${dmgs[*]}."
+          arm_dmgs=(artifacts/*_aarch64.dmg)
+          x64_dmgs=(artifacts/*_x64.dmg)
+          if [ "${#arm_dmgs[@]}" -ne 1 ] || [ "${#x64_dmgs[@]}" -gt 1 ] \
+            || [ "${#dmgs[@]}" -ne $(( ${#arm_dmgs[@]} + ${#x64_dmgs[@]} )) ]; then
+            echo "::error::Expected exactly one _aarch64.dmg, at most one _x64.dmg and no other dmg; found: ${dmgs[*]:-none}."
             exit 1
           fi
-          echo "Updater asset invariant holds: ${setups[0]}"
+          first_dmg="$(printf '%s\n' "${dmgs[@]##*/}" | LC_ALL=C sort -f | head -n1)"
+          if [[ "$first_dmg" != *_aarch64.dmg ]]; then
+            echo "::error::Clients up to 0.9.8 match .dmg by suffix alone and take the first one in GitHub's name-sorted asset list; it must be the arm64 one, got $first_dmg."
+            exit 1
+          fi
+          echo "Updater asset invariant holds: ${setups[0]}, ${dmgs[*]##*/}"
 
       - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:

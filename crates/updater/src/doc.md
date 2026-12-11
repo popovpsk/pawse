@@ -49,16 +49,20 @@ What the code and `release.yml` both rely on.
   stamps the crate version to the tag (`scripts/stamp_version.py`), otherwise every check
   sees a newer build. `/releases/latest` ignores drafts and prereleases.
 - The asset rules are per-OS functions taking the arch, compiled under `cfg(any(<os>, test))`
-  so `cargo test` covers every platform's rule on any host. macOS matches the `.dmg` suffix
-  alone; Windows `_x64-setup.exe` (x86_64) or `_arm64-installer.exe` (aarch64); Linux
-  `.AppImage` containing the arch.
-- Exactly one asset may end with `-setup.exe`, the x64 installer, and at most one `.dmg`.
-  Clients up to 0.5.8 match Windows by a bare `ends_with("-setup.exe")` and take the first
-  hit of GitHub's asset list, which is sorted by name; `arm64` sorts before `x64`, so a second
+  so `cargo test` covers every platform's rule on any host. macOS `_aarch64.dmg` (aarch64) or
+  `_x64.dmg` (x86_64); Windows `_x64-setup.exe` (x86_64) or `_arm64-installer.exe`
+  (aarch64); Linux `.AppImage` containing the arch.
+- Exactly one asset may end with `-setup.exe`, the x64 installer. Clients up to 0.5.8 match
+  Windows by a bare `ends_with("-setup.exe")` and take the first hit of GitHub's asset list,
+  which is sorted by name (case-insensitive); `arm64` sorts before `x64`, so a second
   `-setup.exe` would make x64 users silently run the arm64 installer. The digest cannot catch
   it: the wrong asset is genuine. Hence the arm64 installer is renamed `_arm64-installer.exe`
-  in the workflow's collect step, and the release job fails on a second `-setup.exe` or
-  `.dmg`. Installed copies cannot be fixed, so the naming is the guarantee: do not tidy it.
+  in the workflow's collect step, and the release job fails on a second `-setup.exe`.
+- Exactly one `_aarch64.dmg`, at most one `_x64.dmg`, no other `.dmg`. Clients up to 0.9.8
+  (all arm64, no Intel build shipped before) match `.dmg` by suffix alone and take the first
+  hit, so the arm64 dmg must sort first: `aarch64` before `x64`. The release job checks that
+  order, and the bundle job checks each dmg's name against the arch of the app inside it.
+  Installed copies cannot be fixed, so the naming is the guarantee: do not tidy it.
 - Trust is our release over HTTPS plus a SHA-256 check against the asset's `digest`
   (`install/doc.md`); no code-signature verification. So whoever can publish a release can
   ship code to every installed copy: the workflows pin every action to a commit SHA (the tag
