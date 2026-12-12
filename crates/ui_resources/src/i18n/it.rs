@@ -168,6 +168,8 @@ pub static IT: Strings = lang! {
     exclusive_mode_button_desc: "Mostra o nascondi il pulsante della modalità esclusiva",
     native_rate_button: "Pulsante frequenza nativa",
     native_rate_button_desc: "Mostra o nascondi l'interruttore della frequenza nativa",
+    output_mode: "Modalità del pulsante",
+    output_mode_desc: "La modalità esclusiva riserva il dispositivo solo a Pawse. La frequenza nativa porta soltanto il dispositivo alla frequenza di ogni traccia, quindi il volume di sistema e le altre app continuano a funzionare.",
     device_picker_button: "Pulsante uscita audio",
     device_picker_button_desc: "Mostra o nascondi il selettore del dispositivo di uscita. Lì trovi anche lo streaming verso AirPlay, Chromecast e DLNA.",
     repeat_shuffle: "Ripeti e casuale",

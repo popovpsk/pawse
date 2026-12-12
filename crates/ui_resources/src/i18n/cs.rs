@@ -168,6 +168,8 @@ pub static CS: Strings = lang! {
     exclusive_mode_button_desc: "Zobrazit nebo skrýt přepínač exkluzivního režimu",
     native_rate_button: "Tlačítko nativní vzorkovací frekvence",
     native_rate_button_desc: "Zobrazit nebo skrýt přepínač nativní vzorkovací frekvence",
+    output_mode: "Režim tlačítka",
+    output_mode_desc: "Exkluzivní režim zabere zařízení jen pro Pawse. Nativní vzorkovací frekvence zařízení pouze přepne na frekvenci každé skladby, takže hlasitost systému i ostatní aplikace dál fungují.",
     device_picker_button: "Tlačítko zvukového výstupu",
     device_picker_button_desc: "Zobrazit nebo skrýt výběr výstupního zařízení. Najdete tam i streamování do AirPlay, Chromecastu a DLNA.",
     repeat_shuffle: "Opakování a náhodně",

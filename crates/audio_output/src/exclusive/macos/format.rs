@@ -6,7 +6,8 @@ use std::time::{Duration, Instant};
 use audio_common::AudioError;
 use objc2_core_audio::{
     AudioObjectGetPropertyData, AudioObjectPropertyAddress, AudioObjectSetPropertyData,
-    kAudioObjectPropertyElementMain,
+    kAudioDevicePropertyNominalSampleRate, kAudioObjectPropertyElementMain,
+    kAudioObjectPropertyScopeGlobal,
 };
 use objc2_core_audio_types::{
     AudioStreamBasicDescription, kAudioFormatFlagsNativeFloatPacked, kAudioFormatLinearPCM,
@@ -111,15 +112,34 @@ fn set_device_format(device_id: u32, asbd: &AudioStreamBasicDescription) -> i32 
     }
 }
 
+fn nominal_rate_addr() -> AudioObjectPropertyAddress {
+    AudioObjectPropertyAddress {
+        mSelector: kAudioDevicePropertyNominalSampleRate,
+        mScope: kAudioObjectPropertyScopeGlobal,
+        mElement: kAudioObjectPropertyElementMain,
+    }
+}
+
+pub(super) fn read_nominal_sample_rate(device_id: u32) -> Option<f64> {
+    let addr = nominal_rate_addr();
+    let mut rate: f64 = 0.0;
+    let mut data_size = mem::size_of::<f64>() as u32;
+    let status = unsafe {
+        AudioObjectGetPropertyData(
+            device_id,
+            NonNull::from(&addr),
+            0,
+            ptr::null(),
+            NonNull::from(&mut data_size),
+            NonNull::from(&mut rate).cast(),
+        )
+    };
+    (status == 0 && rate > 0.0).then_some(rate)
+}
+
 /// Sets the device sample rate via the nominal sample rate property.
 pub(super) fn set_nominal_sample_rate(device_id: u32, rate: f64) -> Result<(), AudioError> {
-    // kAudioDevicePropertyNominalSampleRate = 'nsrt'
-    const K_NOMINAL_SAMPLE_RATE: u32 = 0x6e737274;
-    let addr = AudioObjectPropertyAddress {
-        mSelector: K_NOMINAL_SAMPLE_RATE,
-        mScope: K_SCOPE_OUTPUT,
-        mElement: kAudioObjectPropertyElementMain,
-    };
+    let addr = nominal_rate_addr();
     unsafe {
         let status = AudioObjectSetPropertyData(
             device_id,
@@ -235,6 +255,27 @@ pub(super) fn set_and_wait_sample_rate(device_id: u32, rate: f64) -> Result<(), 
     set_nominal_sample_rate(device_id, rate)?;
     wait_for_rate(device_id, rate);
     Ok(())
+}
+
+pub(super) fn set_and_wait_nominal_rate(device_id: u32, rate: f64) -> Result<(), AudioError> {
+    set_nominal_sample_rate(device_id, rate)?;
+    let deadline = Instant::now() + RATE_SETTLE_TIMEOUT;
+    loop {
+        let settled = read_nominal_sample_rate(device_id).is_some_and(|r| (r - rate).abs() < 0.5)
+            && read_device_format(device_id).is_ok_and(|f| (f.mSampleRate - rate).abs() < 0.5);
+        if settled {
+            return Ok(());
+        }
+        if Instant::now() >= deadline {
+            log::warn!(
+                "coreaudio: device didn't report {} Hz within {:?}",
+                rate,
+                RATE_SETTLE_TIMEOUT
+            );
+            return Ok(());
+        }
+        thread::sleep(RATE_SETTLE_POLL);
+    }
 }
 
 fn wait_for_rate(device_id: u32, rate: f64) -> bool {

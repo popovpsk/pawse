@@ -168,6 +168,8 @@ pub static PT: Strings = lang! {
     exclusive_mode_button_desc: "Mostrar ou ocultar o botão de modo exclusivo",
     native_rate_button: "Botão de taxa nativa",
     native_rate_button_desc: "Mostrar ou ocultar o botão de taxa de amostragem nativa",
+    output_mode: "Modo do botão",
+    output_mode_desc: "O modo exclusivo reserva o dispositivo só para o Pawse. A taxa nativa apenas muda o dispositivo para a taxa de cada faixa, então o volume do sistema e os outros apps continuam funcionando.",
     device_picker_button: "Botão de saída de áudio",
     device_picker_button_desc: "Mostrar ou ocultar o seletor de dispositivo de saída. A transmissão para AirPlay, Chromecast e DLNA também fica lá.",
     repeat_shuffle: "Repetir e aleatório",

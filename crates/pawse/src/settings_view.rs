@@ -73,6 +73,8 @@ pub fn build_settings_pages(
     cx: &App,
 ) -> SettingsPages {
     let blur_mode = cx.global::<SettingsStore>().blur_background();
+    let show_hog_button = cx.global::<SettingsStore>().show_hog_button();
+    let native_rate_mode = cx.global::<SettingsStore>().native_rate_mode();
     let mut pages = vec![
         SettingPage::new(tr().settings_appearance.clone())
             .group(appearance_group(
@@ -80,7 +82,7 @@ pub fn build_settings_pages(
                 sliders.blur_intensity,
                 sliders.blur_interface_opacity,
             ))
-            .group(top_bar_group())
+            .group(top_bar_group(show_hog_button, native_rate_mode))
             .group(now_playing_group())
             .group(features_group())
             .group(cover_view_group())
@@ -422,7 +424,7 @@ fn appearance_group(
     group
 }
 
-fn top_bar_group() -> SettingGroup {
+fn top_bar_group(show_hog_button: bool, native_rate_mode: bool) -> SettingGroup {
     let mut group = SettingGroup::new()
         .title(tr().settings_top_bar.clone())
         .item(
@@ -447,11 +449,13 @@ fn top_bar_group() -> SettingGroup {
             .description(tr().header_in_title_bar_desc.clone()),
         );
 
-    // The untouched-signal-path toggle: exclusive on macOS/Windows, native
-    // sample rate on Linux. Hidden when the platform can't offer it at all
+    // The untouched-signal-path toggle: exclusive or native sample rate on
+    // macOS, exclusive on Windows, native sample rate on Linux. Hidden when the platform can't offer it at all
     // (Linux without a running PipeWire server).
     if audio_output::native_mode_available() {
-        let (label, description) = if cfg!(target_os = "linux") {
+        let native_rate =
+            cfg!(target_os = "linux") || (cfg!(target_os = "macos") && native_rate_mode);
+        let (label, description) = if native_rate {
             (
                 tr().native_rate_button.clone(),
                 tr().native_rate_button_desc.clone(),
@@ -482,6 +486,46 @@ fn top_bar_group() -> SettingGroup {
                 }),
             )
             .description(description),
+        );
+    }
+
+    if cfg!(target_os = "macos") && show_hog_button {
+        group = group.item(
+            SettingItem::new(
+                tr().output_mode.clone(),
+                SettingField::render(|_window, cx: &mut App| {
+                    let native_rate = cx.global::<SettingsStore>().native_rate_mode();
+                    h_flex().items_center().justify_end().child(
+                        ButtonGroup::new("output-mode-group")
+                            .small()
+                            .child(
+                                Button::new("output-mode-exclusive")
+                                    .label(tr().exclusive_mode_title.clone())
+                                    .selected(!native_rate),
+                            )
+                            .child(
+                                Button::new("output-mode-native-rate")
+                                    .label(tr().native_rate_title.clone())
+                                    .selected(native_rate),
+                            )
+                            .on_click(|clicks: &Vec<usize>, _, cx| {
+                                let Some(&ix) = clicks.first() else {
+                                    return;
+                                };
+                                let on = ix == 1;
+                                if let Err(e) =
+                                    cx.global_mut::<SettingsStore>().set_native_rate_mode(on)
+                                {
+                                    notify_save_error(cx, e);
+                                }
+                                cx.global::<Services>().output.set_native_rate(on);
+                                crate::services::publish_remote_state(cx);
+                                crate::media_bridge::republish_volume(cx);
+                            }),
+                    )
+                }),
+            )
+            .description(tr().output_mode_desc.clone()),
         );
     }
 

@@ -168,6 +168,8 @@ pub static ID: Strings = lang! {
     exclusive_mode_button_desc: "Tampilkan atau sembunyikan tombol mode eksklusif",
     native_rate_button: "Tombol laju sampel asli",
     native_rate_button_desc: "Tampilkan atau sembunyikan tombol laju sampel asli",
+    output_mode: "Mode tombol",
+    output_mode_desc: "Mode eksklusif memakai perangkat hanya untuk Pawse. Laju sampel asli hanya mengalihkan perangkat ke laju setiap lagu, sehingga volume sistem dan aplikasi lain tetap berfungsi.",
     device_picker_button: "Tombol output audio",
     device_picker_button_desc: "Tampilkan atau sembunyikan pemilih perangkat output. Streaming ke AirPlay, Chromecast, dan DLNA juga ada di sana.",
     repeat_shuffle: "Ulang & acak",

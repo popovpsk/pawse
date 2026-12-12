@@ -568,6 +568,8 @@ pub struct UserSettings {
     #[serde(default)]
     pub show_hog_button: bool,
     #[serde(default)]
+    pub native_rate_mode: bool,
+    #[serde(default)]
     pub show_device_picker: bool,
     #[serde(default = "default_true")]
     pub show_repeat_shuffle: bool,
@@ -751,6 +753,7 @@ impl Default for UserSettings {
             volume: 1.0,
             playback: PlaybackState::default(),
             show_hog_button: false,
+            native_rate_mode: false,
             show_device_picker: false,
             show_repeat_shuffle: true,
             show_time_labels: true,
@@ -1455,6 +1458,15 @@ impl SettingsStore {
 
     pub fn set_show_hog_button(&mut self, show: bool) -> anyhow::Result<()> {
         self.settings.show_hog_button = show;
+        self.save()
+    }
+
+    pub fn native_rate_mode(&self) -> bool {
+        self.settings.native_rate_mode
+    }
+
+    pub fn set_native_rate_mode(&mut self, on: bool) -> anyhow::Result<()> {
+        self.settings.native_rate_mode = on;
         self.save()
     }
 
@@ -2580,6 +2592,7 @@ mod tests {
                 custom: true,
             },
             show_hog_button: true,
+            native_rate_mode: true,
             show_device_picker: true,
             show_repeat_shuffle: true,
             show_time_labels: true,

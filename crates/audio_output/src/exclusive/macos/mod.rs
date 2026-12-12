@@ -4,14 +4,13 @@ pub(super) mod hog;
 pub(super) mod ioproc;
 pub(super) mod latency;
 pub(super) mod listeners;
+pub(super) mod native;
 pub(super) mod sample_rate;
 pub(super) mod sleep;
 
-use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 
-use atomic_float::AtomicF32;
 use audio_common::{AudioBatch, AudioError};
 use objc2_core_audio::AudioDeviceIOProcID;
 
@@ -23,11 +22,7 @@ use super::{Backend, DeviceSnapshot, ExclusiveEvent};
 use format::{apply_format, read_device_format, set_and_wait_sample_rate};
 use hog::{acquire_hog_mode, get_device_id_by_uid, get_hogging_pid, release_hog_mode};
 use ioproc::{create_ioproc, destroy_ioproc, start_ioproc, stop_ioproc};
-use listeners::{
-    register_format_listener, register_is_alive_listener, register_mute_listener,
-    register_volume_listener, unregister_format_listener, unregister_is_alive_listener,
-    unregister_mute_listener, unregister_volume_listener,
-};
+use listeners::{DeviceWatch, Listeners};
 use sample_rate::get_available_samplerates;
 use sleep::SleepPreventer;
 
@@ -41,54 +36,17 @@ struct MacosInner {
     original_rate: f64,
     hog_acquired: bool,
     playback_state: PlaybackState,
-    /// The "leaked" Arc<MacosShared> refcount held inside the format listener registration.
-    /// 0 means not registered.
-    fmt_listener_raw: usize,
-    /// Same for the device-is-alive listener.
-    is_alive_listener_raw: usize,
-    /// Leaked Arc refcounts for the volume scalar listener (one per registered element).
-    vol_listener_raws: Vec<usize>,
-    /// Leaked Arc refcounts for the mute listener (one per registered element).
-    mute_listener_raws: Vec<usize>,
+    listeners: Option<Listeners>,
     sleep: SleepPreventer,
     /// Suppresses rate restoration + hog release during format-change reinit
     /// on the same device (avoids racing another app for hog mode mid-swap).
     suppress_cleanup: bool,
 }
 
-// ----- Shared state (accessible from listener callbacks via Arc) --------------
-
-/// Soft cap on the events queue. If the UI never drains (e.g. window minimised
-/// for a long time while the device generates events) we drop the oldest event
-/// to keep memory bounded. Sized so disconnect+reconnect cycles fit easily.
-const MAX_EVENTS: usize = 32;
-
-pub(super) struct MacosShared {
-    pub(super) events: Mutex<VecDeque<ExclusiveEvent>>,
-    pub(super) alive: AtomicBool,
-    /// Hardware output volume scalar in [0.0, 1.0]. 1.0 if device has no control.
-    pub(super) hw_volume: AtomicF32,
-    /// Hardware output mute state. false if device has no mute control.
-    pub(super) hw_muted: AtomicBool,
-    /// Device sample rate as integer Hz. Updated by the format-change listener.
-    pub(super) device_sample_rate: AtomicU32,
+struct MacosShared {
+    watch: Arc<DeviceWatch>,
     inner: Mutex<MacosInner>,
     iopc_ctx: Arc<RenderCtx>,
-}
-
-impl MacosShared {
-    /// Pushes an event, dropping the oldest if the queue is over `MAX_EVENTS`.
-    /// Used by the property-listener callbacks; the queue is drained by the
-    /// main thread via `take_event`.
-    pub(super) fn push_event(&self, evt: ExclusiveEvent) {
-        let Ok(mut q) = self.events.lock() else {
-            return;
-        };
-        if q.len() >= MAX_EVENTS {
-            q.pop_front();
-        }
-        q.push_back(evt);
-    }
 }
 
 // ----- Tear-down helper -------------------------------------------------------
@@ -102,20 +60,7 @@ fn tear_down_inner(inner: &mut MacosInner, shared: &MacosShared) {
     shared.iopc_ctx.playing.store(STATE_IDLE, Ordering::SeqCst);
     inner.sleep.allow();
 
-    if inner.fmt_listener_raw != 0 {
-        unregister_format_listener(inner.device_id, inner.fmt_listener_raw);
-        inner.fmt_listener_raw = 0;
-    }
-    if inner.is_alive_listener_raw != 0 {
-        unregister_is_alive_listener(inner.device_id, inner.is_alive_listener_raw);
-        inner.is_alive_listener_raw = 0;
-    }
-    for raw in inner.vol_listener_raws.drain(..) {
-        unregister_volume_listener(inner.device_id, raw);
-    }
-    for raw in inner.mute_listener_raws.drain(..) {
-        unregister_mute_listener(inner.device_id, raw);
-    }
+    inner.listeners = None;
 
     destroy_ioproc(inner.device_id, inner.proc_id, inner.ioproc_ctx_raw);
 
@@ -186,10 +131,7 @@ fn init_inner_no_listener(
         original_rate: orig_rate,
         hog_acquired,
         playback_state: PlaybackState::Idle,
-        fmt_listener_raw: 0,
-        is_alive_listener_raw: 0,
-        vol_listener_raws: Vec::new(),
-        mute_listener_raws: Vec::new(),
+        listeners: None,
         sleep: SleepPreventer::new(),
         suppress_cleanup: false,
     })
@@ -219,35 +161,15 @@ impl MacosBackend {
         });
 
         // Step 1: init device state (without listeners yet)
-        let inner = init_inner_no_listener(device_id, config, original_rate, &iopc_ctx)?;
+        let mut inner = init_inner_no_listener(device_id, config, original_rate, &iopc_ctx)?;
 
-        // Read initial device sample rate (best-effort; 0 if unavailable)
-        let init_device_rate = read_device_format(device_id)
-            .map(|f| f.mSampleRate as u32)
-            .unwrap_or(0);
-
-        // Step 2: wrap in Arc<MacosShared>
+        let watch = DeviceWatch::new(device_id);
+        inner.listeners = Some(Listeners::register(device_id, config.channels, &watch));
         let shared = Arc::new(MacosShared {
-            events: Mutex::new(VecDeque::new()),
-            alive: AtomicBool::new(true),
-            hw_volume: AtomicF32::new(1.0),
-            hw_muted: AtomicBool::new(false),
-            device_sample_rate: AtomicU32::new(init_device_rate),
+            watch,
             inner: Mutex::new(inner),
             iopc_ctx,
         });
-
-        // Step 3: register listeners using Arc clones
-        {
-            let mut locked = shared.inner.lock().unwrap();
-            let dev = locked.device_id;
-            locked.fmt_listener_raw = register_format_listener(dev, shared.clone());
-            locked.is_alive_listener_raw = register_is_alive_listener(dev, shared.clone());
-            locked.vol_listener_raws =
-                register_volume_listener(dev, config.channels, shared.clone());
-            locked.mute_listener_raws =
-                register_mute_listener(dev, config.channels, shared.clone());
-        }
 
         Ok(MacosBackend { shared })
     }
@@ -263,7 +185,7 @@ impl Drop for MacosBackend {
 
 impl Backend for MacosBackend {
     fn write(&self, batch: &AudioBatch) -> usize {
-        if !self.shared.alive.load(Ordering::Relaxed) {
+        if !self.shared.watch.alive.load(Ordering::Relaxed) {
             return 0;
         }
         if self.shared.iopc_ctx.playing.load(Ordering::Relaxed) != STATE_PLAYING {
@@ -345,11 +267,11 @@ impl Backend for MacosBackend {
     }
 
     fn is_alive(&self) -> bool {
-        self.shared.alive.load(Ordering::SeqCst)
+        self.shared.watch.is_alive()
     }
 
     fn take_event(&self) -> Option<ExclusiveEvent> {
-        self.shared.events.lock().ok()?.pop_front()
+        self.shared.watch.take_event()
     }
 
     fn original_rate(&self) -> f64 {
@@ -373,11 +295,7 @@ impl Backend for MacosBackend {
     }
 
     fn device_snapshot(&self) -> DeviceSnapshot {
-        DeviceSnapshot {
-            hw_volume: self.shared.hw_volume.load(Ordering::Relaxed),
-            hw_muted: self.shared.hw_muted.load(Ordering::Relaxed),
-            device_sample_rate: self.shared.device_sample_rate.load(Ordering::Relaxed),
-        }
+        self.shared.watch.snapshot()
     }
 }
 
@@ -389,6 +307,8 @@ impl Backend for MacosBackend {
 pub(super) fn restore_device_state(uid: &str, orig_rate: f64) {
     if let Ok(device_id) = hog::get_device_id_by_uid(uid) {
         let _ = format::set_nominal_sample_rate(device_id, orig_rate);
-        hog::release_hog_mode(device_id);
+        if get_hogging_pid(device_id).ok() == Some(std::process::id() as i32) {
+            release_hog_mode(device_id);
+        }
     }
 }

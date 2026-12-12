@@ -61,7 +61,8 @@ pub enum OutputEvent {
 }
 
 /// Whether this platform can run the untouched-signal-path output mode —
-/// exclusive on macOS/Windows, native sample rate on Linux. Linux needs a
+/// exclusive or native sample rate on macOS, exclusive on Windows, native
+/// sample rate on Linux. Linux needs a
 /// running PipeWire server; the answer is cached because the UI asks on every
 /// render tick and a server that appears later needs an app restart anyway.
 pub fn native_mode_available() -> bool {
@@ -150,6 +151,7 @@ pub struct Output {
     // not applied) so the shared stream comes back at the user's level.
     app_volume: AtomicF32,
     follow_default: AtomicBool,
+    native_rate: AtomicBool,
     default_watch: Option<default_watch::DefaultDeviceWatcher>,
     play_intent: AtomicBool,
     last_reopen: Mutex<Option<Instant>>,
@@ -235,6 +237,7 @@ impl Output {
             normalized: AtomicBool::new(false),
             app_volume: AtomicF32::new(1.0),
             follow_default: AtomicBool::new(true),
+            native_rate: AtomicBool::new(false),
             default_watch: default_watch::DefaultDeviceWatcher::start(),
             play_intent: AtomicBool::new(false),
             last_reopen: Mutex::new(None),
@@ -272,9 +275,106 @@ impl Output {
         let Some(watch) = &self.default_watch else {
             return false;
         };
-        watch.take_changed()
-            && matches!(*self.current.read(), Some(OutputMode::Shared(_)))
-            && self.device_manager.read().selected_uid().is_none()
+        if !watch.take_changed() {
+            return false;
+        }
+        let pinned = self.device_manager.read().selected_uid().is_some();
+        let built_on = match self.current.read().as_ref() {
+            Some(OutputMode::Shared(_)) => return !cfg!(target_os = "macos") && !pinned,
+            Some(OutputMode::Exclusive(e)) if self.native_rate_active() && e.follows_default => {
+                e.device_uid.clone()
+            }
+            Some(OutputMode::Exclusive(_)) => return false,
+            None => {
+                watch.mark_changed();
+                return false;
+            }
+        };
+        self.default_uid().as_deref() != Some(built_on.as_str())
+    }
+
+    fn default_uid(&self) -> Option<String> {
+        let device = self.host.default_output_device()?;
+        device::device_uid(&device).ok()
+    }
+
+    fn native_rate_active(&self) -> bool {
+        cfg!(target_os = "macos") && self.native_rate.load(Ordering::Relaxed)
+    }
+
+    pub fn native_rate(&self) -> bool {
+        cfg!(target_os = "linux") || self.native_rate_active()
+    }
+
+    pub fn set_native_rate(&self, on: bool) {
+        let _swap = self.begin_swap();
+        if self.native_rate.swap(on, Ordering::Relaxed) == on
+            || !cfg!(target_os = "macos")
+            || !self.is_exclusive()
+        {
+            return;
+        }
+        let was_playing = self.is_playing();
+        let config = self.current_config();
+        let carry = self.take_exclusive();
+        if on && self.follow_default.load(Ordering::Relaxed) {
+            self.device_manager.write().select_default();
+        }
+        if self.enter_exclusive(config, was_playing, carry).is_err()
+            && self.current.read().is_none()
+        {
+            self.install_shared_fallback(&config, was_playing);
+        }
+    }
+
+    fn take_exclusive(&self) -> Option<(String, f64)> {
+        match self.take_current() {
+            Some(OutputMode::Exclusive(old)) => Some((old.device_uid.clone(), old.original_rate)),
+            _ => None,
+        }
+    }
+
+    fn open_exclusive(
+        &self,
+        config: OutputConfig,
+        device_uid: &str,
+        original_rate: Option<f64>,
+    ) -> Result<exclusive::ExclusiveOutput, AudioError> {
+        let buffer = self.ring(&config);
+        #[cfg(target_os = "macos")]
+        if self.native_rate_active() {
+            let device = self.device_manager.write().resolve_device()?;
+            let selected = SelectedOutputDevice {
+                host: self.host.clone(),
+                device,
+            };
+            let follows_default = self.default_uid().as_deref() == Some(device_uid);
+            let mut excl = exclusive::ExclusiveOutput::native_rate(
+                buffer,
+                config,
+                selected,
+                device_uid,
+                original_rate,
+            )?;
+            excl.follows_default = follows_default;
+            return Ok(excl);
+        }
+        exclusive::ExclusiveOutput::new(buffer, config, device_uid, original_rate)
+    }
+
+    fn install_exclusive(&self, excl: exclusive::ExclusiveOutput, was_playing: bool) {
+        if was_playing {
+            excl.resume();
+        }
+        *self.current.write() = Some(OutputMode::Exclusive(excl));
+        self.apply_current_volume();
+    }
+
+    fn follow_default_exclusive(&self) {
+        let _swap = self.begin_swap();
+        if self.is_exclusive() {
+            self.recreate_exclusive(self.current_config(), self.is_playing());
+        }
     }
 
     pub fn set_follow_default(&self, follow: bool) {
@@ -284,9 +384,19 @@ impl Output {
     pub fn follow_system_default(&self) {
         let _swap = self.begin_swap();
         let was_pinned = self.device_manager.read().selected_uid().is_some();
+        let shared = match self.current.read().as_ref() {
+            Some(OutputMode::Exclusive(_)) if !self.native_rate_active() => return,
+            Some(OutputMode::Exclusive(_)) => false,
+            Some(OutputMode::Shared(_)) | None => true,
+        };
         self.device_manager.write().select_default();
-        if was_pinned && matches!(*self.current.read(), Some(OutputMode::Shared(_))) {
+        if !was_pinned || self.current.read().is_none() {
+            return;
+        }
+        if shared {
             self.recreate_shared(self.current_config(), self.is_playing());
+        } else {
+            self.recreate_exclusive(self.current_config(), self.is_playing());
         }
     }
 
@@ -337,29 +447,9 @@ impl Output {
     }
 
     fn recreate_exclusive(&self, new_config: OutputConfig, was_playing: bool) {
-        // Snapshot everything we need from the old instance AND mark it to skip
-        // cleanup inside a single read-borrow, so a concurrent `set_exclusive`
-        // (UI thread) can't swap `current` between our reads. Resolve the UID
-        // outside the guard — DeviceManager has its own lock and we don't want
-        // to hold the current-mode read lock across CoreAudio FFI calls.
-        let orig_rate = {
-            let current = self.current.read();
-            let Some(OutputMode::Exclusive(old)) = current.as_ref() else {
-                return;
-            };
-            old.suppress_cleanup();
-            old.original_rate
-        };
-
         let device_uid = match self.device_manager.write().resolve_uid() {
             Ok(u) => u,
             Err(e) => {
-                // We marked the old instance with suppress_cleanup but never
-                // got far enough to install a replacement — flip cleanup back
-                // on so the eventual Drop restores the device properly.
-                if let Some(OutputMode::Exclusive(old)) = self.current.read().as_ref() {
-                    old.allow_cleanup();
-                }
                 self.push_event(OutputEvent::Failure {
                     message: format!("Cannot resolve device UID: {}", e),
                 });
@@ -367,24 +457,30 @@ impl Output {
             }
         };
 
+        let orig_rate = {
+            let current = self.current.read();
+            let Some(OutputMode::Exclusive(old)) = current.as_ref() else {
+                return;
+            };
+            (old.device_uid == device_uid).then(|| {
+                old.suppress_cleanup();
+                old.original_rate
+            })
+        };
+
         // Drop the old exclusive output FIRST so its IOProc is destroyed before
         // we register a new one on the same device.
         let _ = self.take_current();
 
-        let buffer = self.ring(&new_config);
-        match exclusive::ExclusiveOutput::new(buffer, new_config, &device_uid, Some(orig_rate)) {
-            Ok(excl) => {
-                if was_playing {
-                    excl.resume();
-                }
-                *self.current.write() = Some(OutputMode::Exclusive(excl));
-                self.apply_current_volume();
-            }
+        match self.open_exclusive(new_config, &device_uid, orig_rate) {
+            Ok(excl) => self.install_exclusive(excl, was_playing),
             Err(e) => {
                 // The old output was dropped with suppress_cleanup set, so hog
                 // was NOT released and the device rate was NOT restored. Do it
                 // now before opening a shared stream on the same device.
-                exclusive::restore_device_state(&device_uid, orig_rate);
+                if let Some(orig_rate) = orig_rate {
+                    exclusive::restore_device_state(&device_uid, orig_rate);
+                }
                 self.push_event(OutputEvent::Recovered {
                     message: format!(
                         "Couldn't switch exclusive format ({}); falling back to shared.",
@@ -517,56 +613,62 @@ impl Output {
         let config = self.current_config();
 
         if exclusive {
-            let device_uid = {
-                let mut dm = self.device_manager.write();
-                let uid = dm.resolve_uid()?;
-                // Pin the UID so leave_exclusive restores the shared stream on
-                // this exact device. Without pinning, macOS may have changed
-                // the system default while hog mode was active, so
-                // install_shared_fallback would open on the wrong device.
-                dm.set_selected_uid(uid.clone());
-                uid
-            };
-            let buffer = self.ring(&config);
-
-            // Drop the existing shared stream BEFORE acquiring hog mode on
-            // the same device. Two clients (cpal HAL + our IOProc) on the
-            // same physical device during init is unsafe at best.
-            let old = self.take_current();
-            drop(old);
-
-            match exclusive::ExclusiveOutput::new(buffer, config, &device_uid, None) {
-                Ok(excl) => {
-                    if was_playing {
-                        excl.resume();
-                    }
-                    *self.current.write() = Some(OutputMode::Exclusive(excl));
-                    self.apply_current_volume();
-                    Ok(())
-                }
-                Err(e) => {
-                    // Exclusive failed — make sure we always have a working
-                    // shared stream so the app doesn't break. Also push a
-                    // Recovered event so the UI can tell the user *why* the
-                    // switch didn't flip (the Err message is the same as in
-                    // the toast; the event acknowledges the state landed in
-                    // a working place, not a half-broken one).
-                    self.install_shared_fallback(&config, was_playing);
-                    self.push_event(OutputEvent::Recovered {
-                        message: format!(
-                            "Couldn't acquire exclusive mode ({}); staying on shared.",
-                            e
-                        ),
-                    });
-                    Err(e)
-                }
-            }
+            self.enter_exclusive(config, was_playing, None)
         } else {
             // Leaving exclusive mode is a "I want out" command. We promise to
             // land in a working state regardless of what happens to the device
             // along the way (it may have been unplugged while exclusive was on).
             self.leave_exclusive(config, was_playing);
             Ok(())
+        }
+    }
+
+    fn enter_exclusive(
+        &self,
+        config: OutputConfig,
+        was_playing: bool,
+        carry: Option<(String, f64)>,
+    ) -> Result<(), AudioError> {
+        let device_uid = {
+            let mut dm = self.device_manager.write();
+            let uid = dm.resolve_uid()?;
+            // Pin the UID so leave_exclusive restores the shared stream on
+            // this exact device. Without pinning, macOS may have changed
+            // the system default while hog mode was active, so
+            // install_shared_fallback would open on the wrong device.
+            if !self.native_rate_active() {
+                dm.set_selected_uid(uid.clone());
+            }
+            uid
+        };
+
+        // Drop the existing shared stream BEFORE acquiring hog mode on
+        // the same device. Two clients (cpal HAL + our IOProc) on the
+        // same physical device during init is unsafe at best.
+        let old = self.take_current();
+        drop(old);
+
+        match self.open_exclusive(config, &device_uid, carried_rate(carry, &device_uid)) {
+            Ok(excl) => {
+                self.install_exclusive(excl, was_playing);
+                Ok(())
+            }
+            Err(e) => {
+                // Exclusive failed — make sure we always have a working
+                // shared stream so the app doesn't break. Also push a
+                // Recovered event so the UI can tell the user *why* the
+                // switch didn't flip (the Err message is the same as in
+                // the toast; the event acknowledges the state landed in
+                // a working place, not a half-broken one).
+                self.install_shared_fallback(&config, was_playing);
+                self.push_event(OutputEvent::Recovered {
+                    message: format!(
+                        "Couldn't acquire exclusive mode ({}); staying on shared.",
+                        e
+                    ),
+                });
+                Err(e)
+            }
         }
     }
 
@@ -630,8 +732,10 @@ impl Output {
     }
 
     pub fn release_paused(&self) {
-        if let Some(OutputMode::Shared(s)) = self.current.read().as_ref() {
-            s.release();
+        match self.current.read().as_ref() {
+            Some(OutputMode::Shared(s)) => s.release(),
+            Some(OutputMode::Exclusive(e)) => e.release_paused(),
+            None => {}
         }
     }
 
@@ -712,14 +816,9 @@ impl Output {
 
         if was_exclusive {
             let device_uid = self.device_manager.write().resolve_uid()?;
-            let buffer = self.ring(&config);
-            match exclusive::ExclusiveOutput::new(buffer, config, &device_uid, None) {
+            match self.open_exclusive(config, &device_uid, None) {
                 Ok(excl) => {
-                    if was_playing {
-                        excl.resume();
-                    }
-                    *self.current.write() = Some(OutputMode::Exclusive(excl));
-                    self.apply_current_volume();
+                    self.install_exclusive(excl, was_playing);
                     Ok(())
                 }
                 Err(e) => {
@@ -833,7 +932,8 @@ impl Output {
 
     /// Reacts to a `DeviceDisconnected` event by tearing down the dead exclusive
     /// output, clearing the selection (so future actions don't try the same
-    /// ghost device), and installing a shared stream on the system default.
+    /// ghost device), and installing a shared stream on the system default
+    /// (macOS native rate reopens native rate there first).
     ///
     /// This is the single source of recovery — UI must NOT separately call
     /// `set_exclusive(false)` after a disconnect.
@@ -841,8 +941,23 @@ impl Output {
         let _swap = self.begin_swap();
         let was_playing = self.is_playing();
         let config = self.current_config();
+        let was_native_rate = self.native_rate_active()
+            && matches!(*self.current.read(), Some(OutputMode::Exclusive(_)));
         let _ = self.take_current();
         self.device_manager.write().select_default();
+
+        let uid = was_native_rate
+            .then(|| self.device_manager.write().resolve_uid())
+            .and_then(Result::ok);
+        if let Some(uid) = uid
+            && let Ok(excl) = self.open_exclusive(config, &uid, None)
+        {
+            self.install_exclusive(excl, was_playing);
+            self.push_event(OutputEvent::Recovered {
+                message: "Output device disconnected; switched to system default.".to_string(),
+            });
+            return;
+        }
 
         if self.try_install_shared_on_default(&config, was_playing)
             || self.try_install_shared_on_default(&DEFAULT_CONFIG, was_playing)
@@ -857,6 +972,10 @@ impl Output {
             });
         }
     }
+}
+
+fn carried_rate(carry: Option<(String, f64)>, device_uid: &str) -> Option<f64> {
+    carry.and_then(|(uid, rate)| (uid == device_uid).then_some(rate))
 }
 
 fn is_config_match(config: &OutputConfig, metadata: &Metadata) -> bool {
@@ -963,8 +1082,12 @@ impl AudioOutput for Output {
             self.recreate_stream(batch.metadata.clone());
         } else if self.default_device_changed() {
             log::info!("audio output: system default device changed, following it");
-            let _swap = self.begin_swap();
-            self.recreate_shared(self.current_config(), self.is_playing());
+            if self.is_exclusive() {
+                self.follow_default_exclusive();
+            } else {
+                let _swap = self.begin_swap();
+                self.recreate_shared(self.current_config(), self.is_playing());
+            }
         }
 
         // Drain any events from the exclusive backend. Disconnect needs a full

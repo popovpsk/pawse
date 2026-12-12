@@ -168,6 +168,8 @@ pub static TR: Strings = lang! {
     exclusive_mode_button_desc: "Özel mod düğmesini göster veya gizle",
     native_rate_button: "Doğal örnekleme hızı düğmesi",
     native_rate_button_desc: "Doğal örnekleme hızı düğmesini göster veya gizle",
+    output_mode: "Düğme modu",
+    output_mode_desc: "Özel mod aygıtı yalnızca Pawse'ye ayırır. Doğal örnekleme hızı ise aygıtı yalnızca her parçanın hızına geçirir; sistem ses düzeyi ve diğer uygulamalar çalışmaya devam eder.",
     device_picker_button: "Ses çıkışı düğmesi",
     device_picker_button_desc: "Çıkış aygıtı seçicisini göster veya gizle. AirPlay, Chromecast ve DLNA'ya yayın da orada.",
     repeat_shuffle: "Tekrar ve karıştır",

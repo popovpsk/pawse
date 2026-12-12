@@ -820,8 +820,11 @@ Integrations:
 - Header controls, left to right: bit-perfect indicator (only in exclusive/native-rate
   mode), exclusive toggle (needs `native_mode_available()` and `show_hog_button`), device
   popover (`show_device_picker`). While casting the first two are hidden: they describe
-  the local output. On Linux the toggle is "native sample rate" (`NATIVE_RATE_WORDING`),
-  also in the bit-perfect texts. Toggling republishes the remote state (volume lock).
+  the local output. The toggle and the bit-perfect texts say "native sample rate" when
+  `Output::native_rate()` (always on Linux; on macOS the `native_rate_mode` setting, which
+  `main` applies at startup and the Settings "Button mode" choice applies on change — shown
+  only while the button is). Toggling republishes the remote state (volume lock); native
+  rate locks the slider at unity like exclusive.
 - `OutputEvent`s become toasts in `AudioSettings::render`: `Recovered` a warning,
   `Failure` an error. The header is a cached block, so the output is also checked on
   every engine event (position ticks while playing): pending events, or an exclusive

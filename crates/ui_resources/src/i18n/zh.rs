@@ -168,6 +168,8 @@ pub static ZH: Strings = lang! {
     exclusive_mode_button_desc: "显示或隐藏独占模式开关",
     native_rate_button: "原生采样率按钮",
     native_rate_button_desc: "显示或隐藏原生采样率开关",
+    output_mode: "按钮模式",
+    output_mode_desc: "独占模式让 Pawse 单独占用设备。原生采样率只把设备切换到每首曲目的采样率，系统音量和其他应用照常工作。",
     device_picker_button: "音频输出按钮",
     device_picker_button_desc: "显示或隐藏输出设备选择器。串流到 AirPlay、Chromecast 和 DLNA 也在那里。",
     repeat_shuffle: "循环与随机",

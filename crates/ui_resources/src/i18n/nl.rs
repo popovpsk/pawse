@@ -168,6 +168,8 @@ pub static NL: Strings = lang! {
     exclusive_mode_button_desc: "Toon of verberg de schakelaar voor exclusieve modus",
     native_rate_button: "Knop voor native samplefrequentie",
     native_rate_button_desc: "De schakelaar voor native samplefrequentie tonen of verbergen",
+    output_mode: "Knopmodus",
+    output_mode_desc: "De exclusieve modus reserveert het apparaat alleen voor Pawse. Native samplefrequentie zet het apparaat alleen op de frequentie van elk nummer, dus het systeemvolume en andere apps blijven werken.",
     device_picker_button: "Knop audio-uitvoer",
     device_picker_button_desc: "De keuze voor het uitvoerapparaat tonen of verbergen. Streamen naar AirPlay, Chromecast en DLNA zit daar ook.",
     repeat_shuffle: "Herhalen en willekeurig",

@@ -166,7 +166,8 @@ this is in `audio_output/src/doc.md`.
   tail has played. This covers exclusive outputs too (`Output::pause` stops them).
 - `handle_play` starts the fade-in before `resume`, so a pause without a fade (gain at
   unity) cannot leak one full-gain callback before the ramp.
-- Exclusive outputs stop at once on pause: hog mode has no other clients.
+- Hog mode, WASAPI exclusive and Linux native rate stop at once on pause (no other
+  clients); macOS native rate is a shared cpal stream and pauses like one.
 
 ## Gapless: keeping the tail
 

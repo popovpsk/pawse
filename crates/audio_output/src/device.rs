@@ -305,7 +305,7 @@ fn device_display_name(d: &cpal::Device) -> String {
         .unwrap_or_else(|_| "Unknown".to_string())
 }
 
-fn device_uid(d: &cpal::Device) -> Result<String, AudioError> {
+pub(crate) fn device_uid(d: &cpal::Device) -> Result<String, AudioError> {
     d.id()
         .map(|id| id.1)
         .map_err(|e| AudioError::DeviceNotFound(format!("Could not read device UID: {}", e)))

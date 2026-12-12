@@ -94,7 +94,7 @@ static EN: BitPerfectStrings = BitPerfectStrings {
         "Exclusive mode removes most of what could change it: other apps aren't mixed in, and the device switches to each track's sample rate, so nothing has to resample the audio.",
     ),
     about_native_rate: SharedString::new_static(
-        "Native sample rate mode makes PipeWire run the device at each track's sample rate, so nothing has to resample the audio.",
+        "Native sample rate mode switches the device to each track's sample rate, so nothing has to resample the audio.",
     ),
     status_ok: SharedString::new_static(
         "Right now playback is bit-perfect: the device gets the file's data unchanged.",
@@ -150,7 +150,7 @@ static ZH: BitPerfectStrings = BitPerfectStrings {
         "独占模式去除了大部分可能改动音频的环节：不会混入其他应用的声音，设备也会切换到每首曲目的采样率，因此无需重采样。",
     ),
     about_native_rate: SharedString::new_static(
-        "原生采样率模式让 PipeWire 以每首曲目的采样率运行设备，因此无需重采样。",
+        "原生采样率模式会把设备切换到每首曲目的采样率，因此无需重采样。",
     ),
     status_ok: SharedString::new_static("当前为比特完美播放：设备收到的是未经改动的文件数据。"),
     status_issues: SharedString::new_static("当前改动音频的因素："),
@@ -204,7 +204,7 @@ static PT: BitPerfectStrings = BitPerfectStrings {
         "O modo exclusivo remove quase tudo o que poderia alterá-lo: outros aplicativos não são misturados, e o dispositivo muda para a taxa de amostragem de cada faixa, então nada precisa reamostrar o áudio.",
     ),
     about_native_rate: SharedString::new_static(
-        "O modo de taxa nativa faz o PipeWire operar o dispositivo na taxa de amostragem de cada faixa, então nada precisa reamostrar o áudio.",
+        "O modo de taxa nativa muda o dispositivo para a taxa de amostragem de cada faixa, então nada precisa reamostrar o áudio.",
     ),
     status_ok: SharedString::new_static(
         "No momento a reprodução é bit-perfect: o dispositivo recebe os dados do arquivo sem alterações.",
@@ -260,7 +260,7 @@ static RU: BitPerfectStrings = BitPerfectStrings {
         "Эксклюзивный режим убирает почти всё, что может изменить звук: другие приложения не подмешиваются, а устройство переключается на частоту каждого трека, так что пересэмплировать звук не нужно.",
     ),
     about_native_rate: SharedString::new_static(
-        "Режим родной частоты заставляет PipeWire запускать устройство на частоте каждого трека, так что пересэмплировать звук не нужно.",
+        "Режим родной частоты переключает устройство на частоту каждого трека, так что пересэмплировать звук не нужно.",
     ),
     status_ok: SharedString::new_static(
         "Сейчас воспроизведение bit-perfect: устройство получает данные файла без изменений.",
@@ -318,7 +318,7 @@ static JA: BitPerfectStrings = BitPerfectStrings {
         "排他モードは音声を変えうる要素のほとんどを取り除きます。ほかのアプリの音は混ざらず、デバイスはトラックごとのサンプルレートに切り替わるため、リサンプリングの必要がありません。",
     ),
     about_native_rate: SharedString::new_static(
-        "ネイティブサンプルレートモードでは、PipeWire がトラックごとのサンプルレートでデバイスを動作させるため、リサンプリングの必要がありません。",
+        "ネイティブサンプルレートモードでは、デバイスをトラックごとのサンプルレートに切り替えるため、リサンプリングの必要がありません。",
     ),
     status_ok: SharedString::new_static(
         "現在の再生はビットパーフェクトです。デバイスはファイルのデータを変更なしで受け取っています。",
@@ -374,7 +374,7 @@ static DE: BitPerfectStrings = BitPerfectStrings {
         "Der Exklusivmodus entfernt das meiste, was es verändern könnte: Andere Apps werden nicht dazugemischt, und das Gerät wechselt auf die Abtastrate jedes Titels, sodass nichts das Audio umrechnen muss.",
     ),
     about_native_rate: SharedString::new_static(
-        "Im Modus „Native Abtastrate“ betreibt PipeWire das Gerät mit der Abtastrate jedes Titels, sodass nichts das Audio umrechnen muss.",
+        "Im Modus „Native Abtastrate“ wird das Gerät auf die Abtastrate jedes Titels umgestellt, sodass nichts das Audio umrechnen muss.",
     ),
     status_ok: SharedString::new_static(
         "Gerade ist die Wiedergabe bit-perfekt: Das Gerät bekommt die Daten der Datei unverändert.",
@@ -430,7 +430,7 @@ static FR: BitPerfectStrings = BitPerfectStrings {
         "Le mode exclusif supprime presque tout ce qui pourrait le modifier : les autres applications ne sont pas mélangées au son, et le périphérique passe à la fréquence d'échantillonnage de chaque piste, donc rien n'a besoin de rééchantillonner l'audio.",
     ),
     about_native_rate: SharedString::new_static(
-        "En mode fréquence native, PipeWire fait tourner le périphérique à la fréquence d'échantillonnage de chaque piste, donc rien n'a besoin de rééchantillonner l'audio.",
+        "En mode fréquence native, le périphérique passe à la fréquence d'échantillonnage de chaque piste, donc rien n'a besoin de rééchantillonner l'audio.",
     ),
     status_ok: SharedString::new_static(
         "En ce moment, la lecture est bit-perfect : le périphérique reçoit les données du fichier sans modification.",
@@ -486,7 +486,7 @@ static KO: BitPerfectStrings = BitPerfectStrings {
         "독점 모드는 오디오를 바꿀 수 있는 요소를 대부분 없앱니다. 다른 앱의 소리가 섞이지 않고, 장치가 트랙마다 샘플 레이트를 바꾸므로 리샘플링할 필요가 없습니다.",
     ),
     about_native_rate: SharedString::new_static(
-        "네이티브 샘플 레이트 모드에서는 PipeWire가 트랙마다 해당 샘플 레이트로 장치를 동작시키므로 리샘플링할 필요가 없습니다.",
+        "네이티브 샘플 레이트 모드에서는 장치를 트랙마다 해당 샘플 레이트로 전환하므로 리샘플링할 필요가 없습니다.",
     ),
     status_ok: SharedString::new_static(
         "지금은 비트 퍼펙트로 재생 중입니다. 장치가 파일의 데이터를 그대로 받고 있습니다.",
@@ -542,7 +542,7 @@ static IT: BitPerfectStrings = BitPerfectStrings {
         "La modalità esclusiva elimina quasi tutto ciò che potrebbe modificarlo: le altre app non vengono mixate e il dispositivo passa alla frequenza di campionamento di ogni traccia, così niente deve ricampionare l'audio.",
     ),
     about_native_rate: SharedString::new_static(
-        "Con la modalità frequenza nativa PipeWire fa funzionare il dispositivo alla frequenza di campionamento di ogni traccia, così niente deve ricampionare l'audio.",
+        "Con la modalità frequenza nativa il dispositivo passa alla frequenza di campionamento di ogni traccia, così niente deve ricampionare l'audio.",
     ),
     status_ok: SharedString::new_static(
         "In questo momento la riproduzione è bit-perfect: il dispositivo riceve i dati del file senza modifiche.",
@@ -598,7 +598,7 @@ static TR: BitPerfectStrings = BitPerfectStrings {
         "Özel mod, sesi değiştirebilecek şeylerin çoğunu ortadan kaldırır: diğer uygulamalar karıştırılmaz ve aygıt her parçanın örnekleme hızına geçer, böylece sesi yeniden örneklemek gerekmez.",
     ),
     about_native_rate: SharedString::new_static(
-        "Doğal örnekleme hızı modu, PipeWire'ın aygıtı her parçanın örnekleme hızında çalıştırmasını sağlar, böylece sesi yeniden örneklemek gerekmez.",
+        "Doğal örnekleme hızı modu aygıtı her parçanın örnekleme hızına geçirir, böylece sesi yeniden örneklemek gerekmez.",
     ),
     status_ok: SharedString::new_static(
         "Şu anda oynatma bit-perfect: aygıt dosyadaki verileri değiştirilmeden alıyor.",
@@ -654,7 +654,7 @@ static PL: BitPerfectStrings = BitPerfectStrings {
         "Tryb wyłączny usuwa prawie wszystko, co mogłoby go zmienić: inne aplikacje nie są domiksowywane, a urządzenie przełącza się na częstotliwość próbkowania każdego utworu, więc nic nie musi przepróbkowywać dźwięku.",
     ),
     about_native_rate: SharedString::new_static(
-        "Tryb natywnej częstotliwości sprawia, że PipeWire uruchamia urządzenie z częstotliwością próbkowania każdego utworu, więc nic nie musi przepróbkowywać dźwięku.",
+        "Tryb natywnej częstotliwości przełącza urządzenie na częstotliwość próbkowania każdego utworu, więc nic nie musi przepróbkowywać dźwięku.",
     ),
     status_ok: SharedString::new_static(
         "W tej chwili odtwarzanie jest bit-perfect: urządzenie dostaje dane z pliku bez zmian.",
@@ -710,7 +710,7 @@ static NL: BitPerfectStrings = BitPerfectStrings {
         "Exclusieve modus haalt bijna alles weg wat het kan veranderen: andere apps worden niet bijgemengd en het apparaat schakelt naar de samplefrequentie van elk nummer, zodat niets het geluid hoeft te resamplen.",
     ),
     about_native_rate: SharedString::new_static(
-        "In de modus native samplefrequentie laat PipeWire het apparaat op de samplefrequentie van elk nummer draaien, zodat niets het geluid hoeft te resamplen.",
+        "In de modus native samplefrequentie wordt het apparaat op de samplefrequentie van elk nummer gezet, zodat niets het geluid hoeft te resamplen.",
     ),
     status_ok: SharedString::new_static(
         "Op dit moment is het afspelen bit-perfect: het apparaat krijgt de gegevens van het bestand ongewijzigd.",
@@ -766,7 +766,7 @@ static UK: BitPerfectStrings = BitPerfectStrings {
         "Ексклюзивний режим прибирає майже все, що може змінити звук: інші застосунки не домішуються, а пристрій перемикається на частоту кожного треку, тож передискретизувати звук не потрібно.",
     ),
     about_native_rate: SharedString::new_static(
-        "Режим рідної частоти змушує PipeWire запускати пристрій на частоті кожного треку, тож передискретизувати звук не потрібно.",
+        "Режим рідної частоти перемикає пристрій на частоту кожного треку, тож передискретизувати звук не потрібно.",
     ),
     status_ok: SharedString::new_static(
         "Зараз відтворення bit-perfect: пристрій отримує дані файлу без змін.",
@@ -822,7 +822,7 @@ static VI: BitPerfectStrings = BitPerfectStrings {
         "Chế độ độc quyền loại bỏ hầu hết những gì có thể thay đổi âm thanh: âm thanh của ứng dụng khác không bị trộn vào, và thiết bị chuyển sang tần số lấy mẫu của từng bản nhạc, nên không cần lấy mẫu lại.",
     ),
     about_native_rate: SharedString::new_static(
-        "Chế độ tần số lấy mẫu gốc khiến PipeWire chạy thiết bị ở tần số lấy mẫu của từng bản nhạc, nên không cần lấy mẫu lại.",
+        "Chế độ tần số lấy mẫu gốc chuyển thiết bị sang tần số lấy mẫu của từng bản nhạc, nên không cần lấy mẫu lại.",
     ),
     status_ok: SharedString::new_static(
         "Hiện tại phát bit-perfect: thiết bị nhận dữ liệu của tệp mà không bị thay đổi.",
@@ -878,7 +878,7 @@ static ID: BitPerfectStrings = BitPerfectStrings {
         "Mode eksklusif menghilangkan hampir semua hal yang bisa mengubahnya: suara aplikasi lain tidak dicampurkan, dan perangkat beralih ke laju sampel setiap lagu, sehingga audio tidak perlu di-resample.",
     ),
     about_native_rate: SharedString::new_static(
-        "Mode laju sampel asli membuat PipeWire menjalankan perangkat pada laju sampel setiap lagu, sehingga audio tidak perlu di-resample.",
+        "Mode laju sampel asli mengalihkan perangkat ke laju sampel setiap lagu, sehingga audio tidak perlu di-resample.",
     ),
     status_ok: SharedString::new_static(
         "Saat ini pemutaran bit-perfect: perangkat menerima data file tanpa perubahan.",
@@ -934,7 +934,7 @@ static TH: BitPerfectStrings = BitPerfectStrings {
         "โหมดเอกสิทธิ์ตัดสิ่งที่อาจเปลี่ยนเสียงออกไปเกือบทั้งหมด: เสียงจากแอปอื่นจะไม่ถูกผสมเข้ามา และอุปกรณ์จะสลับไปใช้อัตราสุ่มตัวอย่างของแต่ละแทร็ก จึงไม่ต้องรีแซมเปิลเสียง",
     ),
     about_native_rate: SharedString::new_static(
-        "โหมดอัตราสุ่มตัวอย่างดั้งเดิมทำให้ PipeWire ใช้อุปกรณ์ที่อัตราสุ่มตัวอย่างของแต่ละแทร็ก จึงไม่ต้องรีแซมเปิลเสียง",
+        "โหมดอัตราสุ่มตัวอย่างดั้งเดิมจะสลับอุปกรณ์ไปใช้อัตราสุ่มตัวอย่างของแต่ละแทร็ก จึงไม่ต้องรีแซมเปิลเสียง",
     ),
     status_ok: SharedString::new_static(
         "ตอนนี้การเล่นเป็นแบบ bit-perfect: อุปกรณ์ได้รับข้อมูลจากไฟล์โดยไม่มีการเปลี่ยนแปลง",
@@ -990,7 +990,7 @@ static CS: BitPerfectStrings = BitPerfectStrings {
         "Exkluzivní režim odstraní skoro vše, co by ho mohlo změnit: ostatní aplikace se nepřimíchávají a zařízení se přepne na vzorkovací frekvenci každé skladby, takže nic nemusí zvuk převzorkovat.",
     ),
     about_native_rate: SharedString::new_static(
-        "Režim nativní vzorkovací frekvence nechá PipeWire provozovat zařízení na vzorkovací frekvenci každé skladby, takže nic nemusí zvuk převzorkovat.",
+        "Režim nativní vzorkovací frekvence přepne zařízení na vzorkovací frekvenci každé skladby, takže nic nemusí zvuk převzorkovat.",
     ),
     status_ok: SharedString::new_static(
         "Právě teď je přehrávání bit-perfect: zařízení dostává data souboru beze změn.",
@@ -1046,7 +1046,7 @@ static SV: BitPerfectStrings = BitPerfectStrings {
         "Exklusivt läge tar bort det mesta som kan ändra det: andra appar blandas inte in, och enheten byter till varje låts samplingsfrekvens, så inget behöver sampla om ljudet.",
     ),
     about_native_rate: SharedString::new_static(
-        "Läget native samplingsfrekvens får PipeWire att köra enheten på varje låts samplingsfrekvens, så inget behöver sampla om ljudet.",
+        "Läget native samplingsfrekvens växlar enheten till varje låts samplingsfrekvens, så inget behöver sampla om ljudet.",
     ),
     status_ok: SharedString::new_static(
         "Just nu är uppspelningen bit-perfect: enheten får filens data oförändrade.",
@@ -1102,7 +1102,7 @@ static HI: BitPerfectStrings = BitPerfectStrings {
         "एक्सक्लूसिव मोड उन ज़्यादातर चीज़ों को हटा देता है जो ऑडियो बदल सकती हैं: दूसरे ऐप्स की आवाज़ नहीं मिलाई जाती, और डिवाइस हर ट्रैक की सैंपल दर पर स्विच हो जाता है, इसलिए ऑडियो को रीसैंपल करने की ज़रूरत नहीं पड़ती।",
     ),
     about_native_rate: SharedString::new_static(
-        "मूल सैंपल दर मोड में PipeWire डिवाइस को हर ट्रैक की सैंपल दर पर चलाता है, इसलिए ऑडियो को रीसैंपल करने की ज़रूरत नहीं पड़ती।",
+        "मूल सैंपल दर मोड डिवाइस को हर ट्रैक की सैंपल दर पर बदल देता है, इसलिए ऑडियो को रीसैंपल करने की ज़रूरत नहीं पड़ती।",
     ),
     status_ok: SharedString::new_static(
         "अभी प्लेबैक बिट-परफ़ेक्ट है: डिवाइस को फ़ाइल का डेटा बिना बदलाव के मिल रहा है।",
@@ -1158,7 +1158,7 @@ static ES: BitPerfectStrings = BitPerfectStrings {
         "El modo exclusivo elimina casi todo lo que podría modificarlo: no se mezclan otras aplicaciones y el dispositivo cambia a la frecuencia de muestreo de cada pista, así que nada tiene que remuestrear el audio.",
     ),
     about_native_rate: SharedString::new_static(
-        "El modo de frecuencia nativa hace que PipeWire use el dispositivo a la frecuencia de muestreo de cada pista, así que nada tiene que remuestrear el audio.",
+        "El modo de frecuencia nativa cambia el dispositivo a la frecuencia de muestreo de cada pista, así que nada tiene que remuestrear el audio.",
     ),
     status_ok: SharedString::new_static(
         "Ahora mismo la reproducción es bit-perfect: el dispositivo recibe los datos del archivo sin cambios.",

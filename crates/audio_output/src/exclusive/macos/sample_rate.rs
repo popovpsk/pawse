@@ -9,7 +9,7 @@ use objc2_core_audio::{
 };
 use objc2_core_audio_types::AudioValueRange;
 
-pub(super) fn get_available_samplerates(device_id: u32) -> Result<Vec<i32>, AudioError> {
+pub(super) fn get_available_ranges(device_id: u32) -> Result<Vec<(f64, f64)>, AudioError> {
     let addr = AudioObjectPropertyAddress {
         mSelector: kAudioDevicePropertyAvailableNominalSampleRates,
         mScope: kAudioObjectPropertyScopeGlobal,
@@ -60,8 +60,38 @@ pub(super) fn get_available_samplerates(device_id: u32) -> Result<Vec<i32>, Audi
             )));
         }
 
-        Ok(ranges.iter().map(|r| r.mMinimum as i32).collect())
+        Ok(ranges.iter().map(|r| (r.mMinimum, r.mMaximum)).collect())
     }
+}
+
+pub(super) fn get_available_samplerates(device_id: u32) -> Result<Vec<i32>, AudioError> {
+    Ok(get_available_ranges(device_id)?
+        .iter()
+        .map(|&(min, _)| min as i32)
+        .collect())
+}
+
+pub(super) fn pick_nominal_rate(target: u32, ranges: &[(f64, f64)]) -> u32 {
+    let wanted = f64::from(target);
+    if ranges.is_empty()
+        || ranges
+            .iter()
+            .any(|&(min, max)| wanted >= min && wanted <= max)
+    {
+        return target;
+    }
+    let mut rates: Vec<i32> = Vec::with_capacity(ranges.len() * 2);
+    for &(min, max) in ranges {
+        rates.push(min as i32);
+        if max > min {
+            rates.push(max as i32);
+        }
+    }
+    rates.retain(|&r| r > 0);
+    if rates.is_empty() {
+        return target;
+    }
+    get_best_samplerate(target, &rates)
 }
 
 /// Port of deadbeef's get_best_samplerate().
@@ -98,7 +128,30 @@ pub(super) fn get_best_samplerate(target: u32, available: &[i32]) -> u32 {
 
 #[cfg(test)]
 mod tests {
-    use super::get_best_samplerate;
+    use super::{get_best_samplerate, pick_nominal_rate};
+
+    #[test]
+    fn nominal_exact_rate_in_list() {
+        assert_eq!(
+            pick_nominal_rate(96000, &[(44100., 44100.), (96000., 96000.)]),
+            96000
+        );
+    }
+    #[test]
+    fn nominal_rate_inside_a_continuous_range() {
+        assert_eq!(pick_nominal_rate(88200, &[(8000., 192000.)]), 88200);
+    }
+    #[test]
+    fn nominal_missing_rate_scores_the_list() {
+        assert_eq!(
+            pick_nominal_rate(96000, &[(44100., 44100.), (48000., 48000.)]),
+            48000
+        );
+    }
+    #[test]
+    fn nominal_no_ranges_keeps_the_target() {
+        assert_eq!(pick_nominal_rate(44100, &[]), 44100);
+    }
 
     // Device 1: standard DAC with 44.1 kHz and 48 kHz
     const REG: &[i32] = &[44100, 48000];

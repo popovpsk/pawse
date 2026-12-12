@@ -168,6 +168,8 @@ pub static JA: Strings = lang! {
     exclusive_mode_button_desc: "排他モード切り替えを表示／非表示",
     native_rate_button: "ネイティブサンプルレートのボタン",
     native_rate_button_desc: "ネイティブサンプルレート切り替えを表示または非表示にします",
+    output_mode: "ボタンのモード",
+    output_mode_desc: "排他モードはデバイスを Pawse だけで占有します。ネイティブサンプルレートはデバイスをトラックごとのレートに切り替えるだけなので、システム音量や他のアプリはそのまま使えます。",
     device_picker_button: "オーディオ出力ボタン",
     device_picker_button_desc: "出力デバイスの選択ボタンを表示または非表示にします。AirPlay・Chromecast・DLNA へのストリーミングもそこから行えます。",
     repeat_shuffle: "リピートとシャッフル",

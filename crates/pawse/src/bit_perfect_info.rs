@@ -13,7 +13,6 @@ use gpui_component::{
 };
 use ui_resources::i18n::{bit_perfect_strings, normalization_strings};
 
-use crate::audio_settings::NATIVE_RATE_WORDING;
 use crate::services::Services;
 use crate::theme_colors::Colors;
 
@@ -29,7 +28,7 @@ struct IssueText {
     details: Vec<SharedString>,
 }
 
-pub fn tooltip(status: &BitPerfectStatus) -> SharedString {
+pub fn tooltip(status: &BitPerfectStatus, native_rate: bool) -> SharedString {
     let s = bit_perfect_strings();
     let mut text = String::new();
     if status.is_bit_perfect() {
@@ -40,7 +39,7 @@ pub fn tooltip(status: &BitPerfectStatus) -> SharedString {
         text.push_str(&s.not_bit_perfect);
         for issue in &status.issues {
             text.push_str("\n• ");
-            text.push_str(&issue_label(issue));
+            text.push_str(&issue_label(issue, native_rate));
         }
     }
     text.push('\n');
@@ -49,8 +48,9 @@ pub fn tooltip(status: &BitPerfectStatus) -> SharedString {
 }
 
 pub fn open(window: &mut Window, cx: &mut App) {
-    let status = cx.global::<Services>().output.bit_perfect_status();
-    let explanation = Rc::new(explain(&status));
+    let output = &cx.global::<Services>().output;
+    let status = output.bit_perfect_status();
+    let explanation = Rc::new(explain(&status, output.native_rate()));
     window.open_dialog(cx, move |dialog, _window, cx| {
         let s = bit_perfect_strings();
         dialog
@@ -103,9 +103,9 @@ fn body(explanation: &Explanation, muted: Hsla) -> impl IntoElement {
         })
 }
 
-fn explain(status: &BitPerfectStatus) -> Explanation {
+fn explain(status: &BitPerfectStatus, native_rate: bool) -> Explanation {
     let s = bit_perfect_strings();
-    let mode = if NATIVE_RATE_WORDING {
+    let mode = if native_rate {
         &s.about_native_rate
     } else {
         &s.about_exclusive
@@ -131,7 +131,7 @@ fn explain(status: &BitPerfectStatus) -> Explanation {
             .issues
             .iter()
             .map(|issue| IssueText {
-                label: issue_label(issue),
+                label: issue_label(issue, native_rate),
                 details: issue_details(issue),
             })
             .collect(),
@@ -143,10 +143,10 @@ fn nothing_loaded(status: &BitPerfectStatus) -> bool {
     matches!(status.issues.as_slice(), [BitPerfectIssue::NoSource])
 }
 
-fn issue_label(issue: &BitPerfectIssue) -> SharedString {
+fn issue_label(issue: &BitPerfectIssue, native_rate: bool) -> SharedString {
     let s = bit_perfect_strings();
     match issue {
-        BitPerfectIssue::NotExclusive if NATIVE_RATE_WORDING => s.native_rate_off.clone(),
+        BitPerfectIssue::NotExclusive if native_rate => s.native_rate_off.clone(),
         BitPerfectIssue::NotExclusive => s.not_exclusive.clone(),
         BitPerfectIssue::SystemVolumeNotUnity { current } => {
             s.system_volume((current * 100.).round() as u32).into()
@@ -210,7 +210,7 @@ mod tests {
             ],
         };
         assert_eq!(
-            tooltip(&status).to_string(),
+            tooltip(&status, false).to_string(),
             "Not bit-perfect\n\
              • System volume is at 50%, not 100%\n\
              • The track is 44.1 kHz, but the device runs at 48 kHz\n\
@@ -224,10 +224,10 @@ mod tests {
             issues: vec![BitPerfectIssue::NoSource],
         };
         assert_eq!(
-            tooltip(&status).to_string(),
+            tooltip(&status, false).to_string(),
             "Nothing is playing yet\nClick for details"
         );
-        let explanation = explain(&status);
+        let explanation = explain(&status, false);
         assert!(explanation.issues.is_empty());
         assert!(explanation.footnote.is_none());
     }

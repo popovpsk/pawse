@@ -8,7 +8,11 @@ pub(crate) struct DefaultDeviceWatcher {
 
 impl DefaultDeviceWatcher {
     pub(crate) fn start() -> Option<Self> {
-        if cfg!(not(any(target_os = "windows", target_os = "linux"))) {
+        if cfg!(not(any(
+            target_os = "windows",
+            target_os = "linux",
+            target_os = "macos"
+        ))) {
             return None;
         }
         let changed = Arc::new(AtomicBool::new(false));
@@ -26,6 +30,10 @@ impl DefaultDeviceWatcher {
 
     pub(crate) fn take_changed(&self) -> bool {
         self.changed.swap(false, Ordering::AcqRel)
+    }
+
+    pub(crate) fn mark_changed(&self) {
+        self.changed.store(true, Ordering::Release);
     }
 }
 
@@ -167,7 +175,110 @@ mod platform {
     }
 }
 
-#[cfg(not(any(target_os = "windows", target_os = "linux")))]
+#[cfg(target_os = "macos")]
+mod platform {
+    use std::mem;
+    use std::os::raw::c_void;
+    use std::ptr::{self, NonNull};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+
+    use objc2_core_audio::{
+        AudioObjectAddPropertyListener, AudioObjectGetPropertyData, AudioObjectID,
+        AudioObjectPropertyAddress, AudioObjectRemovePropertyListener,
+        kAudioHardwarePropertyDefaultOutputDevice, kAudioObjectPropertyElementMain,
+        kAudioObjectPropertyScopeGlobal, kAudioObjectSystemObject,
+    };
+
+    struct Ctx {
+        changed: Arc<AtomicBool>,
+        device: AtomicU32,
+    }
+
+    pub(super) struct Inner {
+        raw: usize,
+    }
+
+    fn addr() -> AudioObjectPropertyAddress {
+        AudioObjectPropertyAddress {
+            mSelector: kAudioHardwarePropertyDefaultOutputDevice,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain,
+        }
+    }
+
+    fn default_device() -> u32 {
+        let addr = addr();
+        let mut device: u32 = 0;
+        let mut size = mem::size_of::<u32>() as u32;
+        let status = unsafe {
+            AudioObjectGetPropertyData(
+                kAudioObjectSystemObject as u32,
+                NonNull::from(&addr),
+                0,
+                ptr::null(),
+                NonNull::from(&mut size),
+                NonNull::from(&mut device).cast(),
+            )
+        };
+        if status == 0 { device } else { 0 }
+    }
+
+    unsafe extern "C-unwind" fn changed_cb(
+        _object_id: AudioObjectID,
+        _num_addrs: u32,
+        _addrs: NonNull<AudioObjectPropertyAddress>,
+        client_data: *mut c_void,
+    ) -> i32 {
+        let ctx = unsafe { &*(client_data as *const Ctx) };
+        let device = default_device();
+        if ctx.device.swap(device, Ordering::AcqRel) != device {
+            ctx.changed.store(true, Ordering::Release);
+        }
+        0
+    }
+
+    impl Inner {
+        pub(super) fn start(changed: Arc<AtomicBool>) -> Result<Self, String> {
+            let ctx = Arc::new(Ctx {
+                changed,
+                device: AtomicU32::new(default_device()),
+            });
+            let raw = Arc::into_raw(ctx) as usize;
+            let addr = addr();
+            let status = unsafe {
+                AudioObjectAddPropertyListener(
+                    kAudioObjectSystemObject as u32,
+                    NonNull::from(&addr),
+                    Some(changed_cb),
+                    raw as *mut c_void,
+                )
+            };
+            if status != 0 {
+                unsafe { drop(Arc::from_raw(raw as *const Ctx)) };
+                return Err(format!("AudioObjectAddPropertyListener: {status:#x}"));
+            }
+            Ok(Self { raw })
+        }
+    }
+
+    impl Drop for Inner {
+        fn drop(&mut self) {
+            let addr = addr();
+            unsafe {
+                AudioObjectRemovePropertyListener(
+                    kAudioObjectSystemObject as u32,
+                    NonNull::from(&addr),
+                    Some(changed_cb),
+                    self.raw as *mut c_void,
+                );
+                drop(Arc::from_raw(self.raw as *const Ctx));
+            }
+        }
+    }
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]
 mod platform {
     use std::sync::Arc;
     use std::sync::atomic::AtomicBool;

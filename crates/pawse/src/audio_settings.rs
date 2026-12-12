@@ -26,7 +26,7 @@ pub struct AudioSettings {
     seen_bit_perfect: Option<BitPerfectStatus>,
     pending_events: Vec<OutputEvent>,
     pending_notification: Option<String>,
-    bit_perfect_tooltip: Option<(BitPerfectStatus, gpui::SharedString)>,
+    bit_perfect_tooltip: Option<(BitPerfectStatus, bool, gpui::SharedString)>,
     _engine_subscription: gpui::Subscription,
     _settings_store_subscription: gpui::Subscription,
     _cast_subscription: gpui::Subscription,
@@ -38,21 +38,16 @@ struct DeviceErrorNotif;
 struct StreamRecoveredNotif;
 struct StreamFailureNotif;
 
-/// On Linux the untouched-signal-path mode is "native sample rate" (we hand the
-/// output rate to PipeWire) rather than an exclusive grab of the device, so the
-/// same toggle speaks a different language there.
-pub(crate) const NATIVE_RATE_WORDING: bool = cfg!(target_os = "linux");
-
-fn mode_title() -> gpui::SharedString {
-    if NATIVE_RATE_WORDING {
+fn mode_title(native_rate: bool) -> gpui::SharedString {
+    if native_rate {
         tr().native_rate_title.clone()
     } else {
         tr().exclusive_mode_title.clone()
     }
 }
 
-fn mode_tooltip(enabled: bool) -> gpui::SharedString {
-    match (NATIVE_RATE_WORDING, enabled) {
+fn mode_tooltip(native_rate: bool, enabled: bool) -> gpui::SharedString {
+    match (native_rate, enabled) {
         (true, true) => tr().native_rate_click_disable.clone(),
         (true, false) => tr().native_rate_click_enable.clone(),
         (false, true) => tr().exclusive_click_disable.clone(),
@@ -60,8 +55,8 @@ fn mode_tooltip(enabled: bool) -> gpui::SharedString {
     }
 }
 
-fn mode_failed(err: &str) -> String {
-    if NATIVE_RATE_WORDING {
+fn mode_failed(native_rate: bool, err: &str) -> String {
+    if native_rate {
         tr().failed_native_rate(err)
     } else {
         tr().failed_exclusive(err)
@@ -202,14 +197,19 @@ impl AudioSettings {
         }
     }
 
-    fn bit_perfect_tooltip(&mut self, status: BitPerfectStatus) -> gpui::SharedString {
-        if let Some((cached, tooltip)) = &self.bit_perfect_tooltip
+    fn bit_perfect_tooltip(
+        &mut self,
+        status: BitPerfectStatus,
+        native_rate: bool,
+    ) -> gpui::SharedString {
+        if let Some((cached, cached_native_rate, tooltip)) = &self.bit_perfect_tooltip
             && *cached == status
+            && *cached_native_rate == native_rate
         {
             return tooltip.clone();
         }
-        let tooltip = crate::bit_perfect_info::tooltip(&status);
-        self.bit_perfect_tooltip = Some((status, tooltip.clone()));
+        let tooltip = crate::bit_perfect_info::tooltip(&status, native_rate);
+        self.bit_perfect_tooltip = Some((status, native_rate, tooltip.clone()));
         tooltip
     }
 }
@@ -225,19 +225,19 @@ impl Render for AudioSettings {
             );
         }
 
-        let (events, is_exclusive, bit_perfect) = {
+        let (events, is_exclusive, bit_perfect, native_rate) = {
             let output = &cx.global::<Services>().output;
             let is_exclusive = output.is_exclusive();
             let bit_perfect = is_exclusive.then(|| output.bit_perfect_status());
             let mut events = std::mem::take(&mut self.pending_events);
             events.extend(output.drain_events());
-            (events, is_exclusive, bit_perfect)
+            (events, is_exclusive, bit_perfect, output.native_rate())
         };
         self.seen_bit_perfect.clone_from(&bit_perfect);
         let casting = self.casting_to.is_some();
         let bit_perfect = bit_perfect.filter(|_| !casting).map(|status| {
             let is_perfect = status.is_bit_perfect();
-            (is_perfect, self.bit_perfect_tooltip(status))
+            (is_perfect, self.bit_perfect_tooltip(status, native_rate))
         });
         let show_hog =
             !casting && native_mode_available() && cx.global::<SettingsStore>().show_hog_button();
@@ -299,7 +299,7 @@ impl Render for AudioSettings {
                     } else {
                         "icons/hog-off.svg"
                     };
-                    let tooltip = mode_tooltip(self.is_exclusive);
+                    let tooltip = mode_tooltip(native_rate, self.is_exclusive);
                     Button::new("exclusive-toggle")
                         .ghost()
                         .compact()
@@ -321,9 +321,12 @@ impl Render for AudioSettings {
                                         }
                                         Err(e) => {
                                             window.push_notification(
-                                                Notification::error(mode_failed(&e.to_string()))
-                                                    .title(mode_title())
-                                                    .id::<DeviceErrorNotif>(),
+                                                Notification::error(mode_failed(
+                                                    native_rate,
+                                                    &e.to_string(),
+                                                ))
+                                                .title(mode_title(native_rate))
+                                                .id::<DeviceErrorNotif>(),
                                                 cx,
                                             );
                                         }

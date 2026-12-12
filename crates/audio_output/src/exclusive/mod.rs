@@ -47,6 +47,7 @@ pub(crate) trait Backend: Send + Sync {
     fn clear(&self);
     fn pause(&self);
     fn resume(&self);
+    fn release_paused(&self) {}
     fn is_playing(&self) -> bool;
     fn begin_fade(&self, start: Option<f32>, target: f32, duration_ms: u32);
     fn take_fade_event(&self) -> Option<crate::FadeEvent>;
@@ -68,6 +69,8 @@ pub struct ExclusiveOutput {
     /// Cached original rate (before exclusive mode changed the device).
     /// Exposed so Output can save it for recreate_stream calls.
     pub original_rate: f64,
+    pub device_uid: String,
+    pub follows_default: bool,
 }
 
 impl ExclusiveOutput {
@@ -89,6 +92,8 @@ impl ExclusiveOutput {
                 backend: Box::new(backend),
                 config,
                 original_rate: rate,
+                device_uid: device_uid.to_string(),
+                follows_default: false,
             })
         }
 
@@ -100,6 +105,8 @@ impl ExclusiveOutput {
                 backend: Box::new(backend),
                 config,
                 original_rate: rate,
+                device_uid: device_uid.to_string(),
+                follows_default: false,
             })
         }
 
@@ -111,6 +118,8 @@ impl ExclusiveOutput {
                 backend: Box::new(backend),
                 config,
                 original_rate: rate,
+                device_uid: device_uid.to_string(),
+                follows_default: false,
             })
         }
 
@@ -121,6 +130,35 @@ impl ExclusiveOutput {
                 "Exclusive mode is not supported on this platform".to_string(),
             ))
         }
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn native_rate(
+        buffer: Arc<AudioRingBuffer>,
+        config: OutputConfig,
+        device: crate::cpal_stream::SelectedOutputDevice,
+        device_uid: &str,
+        original_rate: Option<f64>,
+    ) -> Result<Self, AudioError> {
+        let backend = macos::native::NativeRateBackend::new(
+            buffer,
+            config,
+            device,
+            device_uid,
+            original_rate,
+        )?;
+        let rate = backend.original_rate();
+        Ok(ExclusiveOutput {
+            backend: Box::new(backend),
+            config,
+            original_rate: rate,
+            device_uid: device_uid.to_string(),
+            follows_default: false,
+        })
+    }
+
+    pub fn release_paused(&self) {
+        self.backend.release_paused();
     }
 
     /// Whether the underlying device is still accessible.

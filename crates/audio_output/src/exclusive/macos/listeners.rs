@@ -1,8 +1,11 @@
+use std::collections::VecDeque;
 use std::mem;
 use std::os::raw::c_void;
 use std::ptr::{self, NonNull};
-use std::sync::Arc;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+
+use atomic_float::AtomicF32;
 
 use objc2_core_audio::{
     AudioObjectAddPropertyListener, AudioObjectGetPropertyData, AudioObjectHasProperty,
@@ -12,9 +15,92 @@ use objc2_core_audio::{
     kAudioObjectPropertyScopeOutput,
 };
 
-use super::MacosShared;
 use super::format::{get_stream_format_addr, read_device_format};
-use crate::exclusive::ExclusiveEvent;
+use crate::exclusive::{DeviceSnapshot, ExclusiveEvent};
+
+const MAX_EVENTS: usize = 32;
+
+pub(super) struct DeviceWatch {
+    events: Mutex<VecDeque<ExclusiveEvent>>,
+    pub(super) alive: AtomicBool,
+    hw_volume: AtomicF32,
+    hw_muted: AtomicBool,
+    device_sample_rate: AtomicU32,
+}
+
+impl DeviceWatch {
+    pub(super) fn new(device_id: u32) -> Arc<Self> {
+        let rate = read_device_format(device_id)
+            .map(|f| f.mSampleRate as u32)
+            .unwrap_or(0);
+        Arc::new(Self {
+            events: Mutex::new(VecDeque::new()),
+            alive: AtomicBool::new(true),
+            hw_volume: AtomicF32::new(1.0),
+            hw_muted: AtomicBool::new(false),
+            device_sample_rate: AtomicU32::new(rate),
+        })
+    }
+
+    fn push_event(&self, evt: ExclusiveEvent) {
+        let Ok(mut q) = self.events.lock() else {
+            return;
+        };
+        if q.len() >= MAX_EVENTS {
+            q.pop_front();
+        }
+        q.push_back(evt);
+    }
+
+    pub(super) fn take_event(&self) -> Option<ExclusiveEvent> {
+        self.events.lock().ok()?.pop_front()
+    }
+
+    pub(super) fn is_alive(&self) -> bool {
+        self.alive.load(Ordering::SeqCst)
+    }
+
+    pub(super) fn snapshot(&self) -> DeviceSnapshot {
+        DeviceSnapshot {
+            hw_volume: self.hw_volume.load(Ordering::Relaxed),
+            hw_muted: self.hw_muted.load(Ordering::Relaxed),
+            device_sample_rate: self.device_sample_rate.load(Ordering::Relaxed),
+        }
+    }
+}
+
+pub(super) struct Listeners {
+    device_id: u32,
+    format: usize,
+    is_alive: usize,
+    volume: Vec<usize>,
+    mute: Vec<usize>,
+}
+
+impl Listeners {
+    pub(super) fn register(device_id: u32, channels: u8, watch: &Arc<DeviceWatch>) -> Self {
+        Self {
+            device_id,
+            format: register_format_listener(device_id, watch.clone()),
+            is_alive: register_is_alive_listener(device_id, watch.clone()),
+            volume: register_volume_listener(device_id, channels, watch.clone()),
+            mute: register_mute_listener(device_id, channels, watch.clone()),
+        }
+    }
+}
+
+impl Drop for Listeners {
+    fn drop(&mut self) {
+        unregister_format_listener(self.device_id, self.format);
+        unregister_is_alive_listener(self.device_id, self.is_alive);
+        for raw in self.volume.drain(..) {
+            unregister_volume_listener(self.device_id, raw);
+        }
+        for raw in self.mute.drain(..) {
+            unregister_mute_listener(self.device_id, raw);
+        }
+    }
+}
 
 // ----- Format-change listener ------------------------------------------------
 
@@ -24,7 +110,7 @@ unsafe extern "C-unwind" fn fmt_changed_cb(
     _addrs: NonNull<AudioObjectPropertyAddress>,
     client_data: *mut c_void,
 ) -> i32 {
-    let shared = unsafe { &*(client_data as *const MacosShared) };
+    let shared = unsafe { &*(client_data as *const DeviceWatch) };
     // Only the atomic is consumed (by `bit_perfect_status` via `DeviceSnapshot`).
     // We don't emit a queued event here: nobody acts on format changes from
     // another process — the SampleRateMismatch indicator is enough.
@@ -39,7 +125,7 @@ unsafe extern "C-unwind" fn fmt_changed_cb(
 /// Registers the format-change listener on `device_id`.
 ///
 /// Leaks one Arc refcount into the registration (recovered by `unregister_format_listener`).
-pub(super) fn register_format_listener(device_id: u32, shared: Arc<MacosShared>) -> usize {
+fn register_format_listener(device_id: u32, shared: Arc<DeviceWatch>) -> usize {
     let raw = Arc::into_raw(shared) as usize;
     let addr = get_stream_format_addr();
     unsafe {
@@ -60,7 +146,7 @@ pub(super) fn register_format_listener(device_id: u32, shared: Arc<MacosShared>)
 }
 
 /// Unregisters the format-change listener and recovers the Arc refcount.
-pub(super) fn unregister_format_listener(device_id: u32, raw: usize) {
+fn unregister_format_listener(device_id: u32, raw: usize) {
     let addr = get_stream_format_addr();
     unsafe {
         let status = AudioObjectRemovePropertyListener(
@@ -75,7 +161,7 @@ pub(super) fn unregister_format_listener(device_id: u32, raw: usize) {
                 status
             );
         }
-        drop(Arc::from_raw(raw as *const MacosShared));
+        drop(Arc::from_raw(raw as *const DeviceWatch));
     }
 }
 
@@ -87,7 +173,7 @@ unsafe extern "C-unwind" fn is_alive_cb(
     _addrs: NonNull<AudioObjectPropertyAddress>,
     client_data: *mut c_void,
 ) -> i32 {
-    let shared = unsafe { &*(client_data as *const MacosShared) };
+    let shared = unsafe { &*(client_data as *const DeviceWatch) };
     shared.alive.store(false, Ordering::SeqCst);
     shared.push_event(ExclusiveEvent::DeviceDisconnected);
     0
@@ -104,7 +190,7 @@ fn is_alive_addr() -> AudioObjectPropertyAddress {
 /// Registers the device-is-alive listener. Fires when the device disconnects.
 ///
 /// Leaks one Arc refcount (recovered by `unregister_is_alive_listener`).
-pub(super) fn register_is_alive_listener(device_id: u32, shared: Arc<MacosShared>) -> usize {
+fn register_is_alive_listener(device_id: u32, shared: Arc<DeviceWatch>) -> usize {
     let raw = Arc::into_raw(shared) as usize;
     let addr = is_alive_addr();
     unsafe {
@@ -124,7 +210,7 @@ pub(super) fn register_is_alive_listener(device_id: u32, shared: Arc<MacosShared
     raw
 }
 
-pub(super) fn unregister_is_alive_listener(device_id: u32, raw: usize) {
+fn unregister_is_alive_listener(device_id: u32, raw: usize) {
     let addr = is_alive_addr();
     unsafe {
         let status = AudioObjectRemovePropertyListener(
@@ -139,7 +225,7 @@ pub(super) fn unregister_is_alive_listener(device_id: u32, raw: usize) {
                 status
             );
         }
-        drop(Arc::from_raw(raw as *const MacosShared));
+        drop(Arc::from_raw(raw as *const DeviceWatch));
     }
 }
 
@@ -180,7 +266,7 @@ fn read_u32_property(device_id: u32, addr: &AudioObjectPropertyAddress) -> Optio
 // ----- Volume scalar listener ------------------------------------------------
 
 /// Per-registration context allocated on the heap. Each registered element
-/// owns one Arc<MacosShared> refcount (via `shared_raw`) and records which
+/// owns one Arc<DeviceWatch> refcount (via `shared_raw`) and records which
 /// property address element it was registered on.
 struct VolumeEntry {
     shared_raw: usize,
@@ -226,7 +312,7 @@ unsafe extern "C-unwind" fn vol_changed_cb(
     client_data: *mut c_void,
 ) -> i32 {
     let entry = unsafe { &*(client_data as *const VolumeEntry) };
-    let shared = unsafe { &*(entry.shared_raw as *const MacosShared) };
+    let shared = unsafe { &*(entry.shared_raw as *const DeviceWatch) };
     let vol = read_hw_volume(object_id, entry.channels);
     shared.hw_volume.store(vol, Ordering::Relaxed);
     0
@@ -236,11 +322,7 @@ unsafe extern "C-unwind" fn vol_changed_cb(
 /// exposes volume (main first; per-channel fallback). Returns one raw pointer
 /// per successfully registered element; each must be passed to
 /// `unregister_volume_listener` to clean up.
-pub(super) fn register_volume_listener(
-    device_id: u32,
-    channels: u8,
-    shared: Arc<MacosShared>,
-) -> Vec<usize> {
+fn register_volume_listener(device_id: u32, channels: u8, shared: Arc<DeviceWatch>) -> Vec<usize> {
     let init_vol = read_hw_volume(device_id, channels);
     shared.hw_volume.store(init_vol, Ordering::Relaxed);
 
@@ -279,7 +361,7 @@ pub(super) fn register_volume_listener(
                 status
             );
             let e = unsafe { Box::from_raw(entry) };
-            unsafe { drop(Arc::from_raw(e.shared_raw as *const MacosShared)) };
+            unsafe { drop(Arc::from_raw(e.shared_raw as *const DeviceWatch)) };
         } else {
             raws.push(entry as usize);
         }
@@ -296,7 +378,7 @@ pub(super) fn register_volume_listener(
 /// can be holding a reference to it past the Remove call. We free the entry
 /// even if Remove returned an error — leaking the entry would just hide the
 /// failure, and the listener registration is logically gone either way.
-pub(super) fn unregister_volume_listener(device_id: u32, raw: usize) {
+fn unregister_volume_listener(device_id: u32, raw: usize) {
     let entry = unsafe { &*(raw as *const VolumeEntry) };
     let addr = vol_addr(entry.element);
     unsafe {
@@ -313,7 +395,7 @@ pub(super) fn unregister_volume_listener(device_id: u32, raw: usize) {
             );
         }
         let e = Box::from_raw(raw as *mut VolumeEntry);
-        drop(Arc::from_raw(e.shared_raw as *const MacosShared));
+        drop(Arc::from_raw(e.shared_raw as *const DeviceWatch));
     }
 }
 
@@ -359,17 +441,13 @@ unsafe extern "C-unwind" fn mute_changed_cb(
     client_data: *mut c_void,
 ) -> i32 {
     let entry = unsafe { &*(client_data as *const MuteEntry) };
-    let shared = unsafe { &*(entry.shared_raw as *const MacosShared) };
+    let shared = unsafe { &*(entry.shared_raw as *const DeviceWatch) };
     let muted = read_hw_muted(object_id, entry.channels);
     shared.hw_muted.store(muted, Ordering::Relaxed);
     0
 }
 
-pub(super) fn register_mute_listener(
-    device_id: u32,
-    channels: u8,
-    shared: Arc<MacosShared>,
-) -> Vec<usize> {
+fn register_mute_listener(device_id: u32, channels: u8, shared: Arc<DeviceWatch>) -> Vec<usize> {
     let init_muted = read_hw_muted(device_id, channels);
     shared.hw_muted.store(init_muted, Ordering::Relaxed);
 
@@ -408,7 +486,7 @@ pub(super) fn register_mute_listener(
                 status
             );
             let e = unsafe { Box::from_raw(entry) };
-            unsafe { drop(Arc::from_raw(e.shared_raw as *const MacosShared)) };
+            unsafe { drop(Arc::from_raw(e.shared_raw as *const DeviceWatch)) };
         } else {
             raws.push(entry as usize);
         }
@@ -418,7 +496,7 @@ pub(super) fn register_mute_listener(
 
 /// SAFETY: see `unregister_volume_listener` for the rationale on why Remove
 /// must precede `Box::from_raw` and why we free unconditionally.
-pub(super) fn unregister_mute_listener(device_id: u32, raw: usize) {
+fn unregister_mute_listener(device_id: u32, raw: usize) {
     let entry = unsafe { &*(raw as *const MuteEntry) };
     let addr = mute_addr(entry.element);
     unsafe {
@@ -435,6 +513,6 @@ pub(super) fn unregister_mute_listener(device_id: u32, raw: usize) {
             );
         }
         let e = Box::from_raw(raw as *mut MuteEntry);
-        drop(Arc::from_raw(e.shared_raw as *const MacosShared));
+        drop(Arc::from_raw(e.shared_raw as *const DeviceWatch));
     }
 }

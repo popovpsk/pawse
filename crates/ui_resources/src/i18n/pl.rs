@@ -168,6 +168,8 @@ pub static PL: Strings = lang! {
     exclusive_mode_button_desc: "Pokaż lub ukryj przełącznik trybu wyłącznego",
     native_rate_button: "Przycisk natywnej częstotliwości",
     native_rate_button_desc: "Pokaż lub ukryj przełącznik natywnej częstotliwości",
+    output_mode: "Tryb przycisku",
+    output_mode_desc: "Tryb wyłączny zajmuje urządzenie tylko dla Pawse. Natywna częstotliwość jedynie przełącza urządzenie na częstotliwość każdego utworu, więc głośność systemu i inne aplikacje działają dalej.",
     device_picker_button: "Przycisk wyjścia audio",
     device_picker_button_desc: "Pokaż lub ukryj wybór urządzenia wyjściowego. Jest tam też strumieniowanie do AirPlay, Chromecast i DLNA.",
     repeat_shuffle: "Powtarzanie i losowo",

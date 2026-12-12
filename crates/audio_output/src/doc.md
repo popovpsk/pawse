@@ -30,7 +30,8 @@ picker and settings (`pawse/src/doc.md`), the per-platform exclusive paths
 - `bit_perfect.rs` — `BitPerfectStatus` / `BitPerfectIssue`, `UNITY_VOLUME_TOLERANCE`.
 - `thread_priority.rs` — `RenderThreadPriority`, `boost_decoder_thread`.
 - `exclusive/` — `ExclusiveOutput` over a platform `Backend`; `render.rs` is the one render
-  function all three backends share; `unsupported.rs` is the stub for other targets.
+  function the hog, WASAPI and PipeWire backends share (macOS native rate plays through
+  cpal); `unsupported.rs` is the stub for other targets.
 
 ## Shared stream (`cpal_stream.rs`)
 
@@ -100,7 +101,8 @@ picker and settings (`pawse/src/doc.md`), the per-platform exclusive paths
 - A lost device is reported by the backend (`ExclusiveEvent::DeviceDisconnected`) or by a
   cpal stream error other than an underrun. `Output::write` handles it outside the
   `current` lock (`handle_device_disconnect` takes the stream out): clear the selection,
-  shared on the default. It is the one recovery path — the UI must not also call
+  shared on the default — except macOS native rate, which reopens native rate on the
+  default and falls to shared only if that fails. It is the one recovery path — the UI must not also call
   `set_exclusive(false)`.
 - `shutdown` is not a destructor: it drops the track and any exclusive hold but keeps a
   minimal shared stream on the default device, so later calls find a valid output.
@@ -112,16 +114,32 @@ picker and settings (`pawse/src/doc.md`), the per-platform exclusive paths
   "follow the system default". Enumeration re-queries every time; on Linux that spawns
   `pactl`, so callers use `selected_device_uid` instead of enumerating twice.
 - With nothing pinned the shared stream follows the default. macOS: nothing to do — cpal
-  opens a `DefaultOutput` unit and CoreAudio moves it. Windows: an `IMMNotificationClient`
+  opens a `DefaultOutput` unit and CoreAudio moves it. The macOS watcher (a listener on
+  the system object, flagged only when the default device id really changes: CoreAudio
+  also fires it on rate and hog changes) exists for native rate, which has a rate to move
+  and restore. Windows: an `IMMNotificationClient`
   sets a flag on `OnDefaultDeviceChanged(eRender, eConsole)`; MMDevice calls it on its own
   thread, so the COM wrapper is `Send + Sync`, and COM is STA on the thread that builds
   `Output`, as cpal does. Linux: a `pactl subscribe` child plus the `audio-default-watch`
   thread compare the default sink on each server event; the stream is pinned with
   `PIPEWIRE_NODE`, so PipeWire would not move it on its own.
-- `Output::write` takes the flag once per batch (an atomic swap) and, if the output is
-  shared with nothing pinned, rebuilds the stream on the new default. Writes happen only
-  while playing, so a change during a pause is picked up after resume. Exclusive never
-  follows: hog mode holds the device it grabbed.
+- `Output::write` takes the flag once per batch (an atomic swap); taken while a swap holds
+  no stream, it is put back. Shared on Windows and Linux with nothing pinned rebuilds on the
+  new default. macOS native rate rebuilds (`follow_default_exclusive`, i.e.
+  `recreate_exclusive`) only when its stream was built on the then-default device
+  (`ExclusiveOutput::follows_default`) and the default is now another one: cpal builds a
+  `DefaultOutput` unit for a device that is the default at build time and CoreAudio moves
+  it, so unpinned it moves the rate along and pinned it goes back to the pinned device. A
+  stale flag or a change that leaves the stream where it is rebuilds nothing. Writes happen
+  only while playing, so a change during a pause is picked up after resume. Hog mode,
+  WASAPI exclusive and Linux native rate never follow.
+- Hiding the picker (`follow_system_default`) drops the pin and rebuilds at once for shared
+  and macOS native rate; hog, WASAPI exclusive and Linux native rate keep the pin until
+  leaving exclusive drops it, so the next track does not move off the device they hold.
+- A rebuild carries `suppress_cleanup` and `original_rate` only onto the same device
+  (`ExclusiveOutput::device_uid`); when the resolved device differs (an unpinned native
+  rate after the default moved) the old backend restores its own device and the new one
+  reads its own original rate.
 - `set_follow_default(true)` — the app sets it when the header device picker is hidden —
   also makes leaving exclusive drop the pin `set_exclusive(true)` placed.
 - Linux pins a sink by setting `PIPEWIRE_NODE` before building the stream. `set_var` races
@@ -148,20 +166,33 @@ picker and settings (`pawse/src/doc.md`), the per-platform exclusive paths
 
 ## Exclusive backends (`exclusive/`)
 
-macOS (hog mode), Windows (WASAPI exclusive) and Linux (PipeWire at the source rate, shown
-to users as "Native sample rate") implement `Backend`; `Output` treats them alike.
+macOS (hog mode, or native rate), Windows (WASAPI exclusive) and Linux (PipeWire at the
+source rate, shown to users as "Native sample rate") implement `Backend`; `Output` treats
+them alike. On macOS `Output::set_native_rate` picks which one `open_exclusive` builds
+(`ExclusiveOutput::native_rate`); flipping it while exclusive rebuilds in the new kind under
+the swap lock, dropping the old backend before resolving the device (macOS picks a new
+default while a device is hogged) and carrying its original rate only onto the same device
+(a nominal rate can read stale right after a hog restore). Native rate does not pin the
+device (no grab); entering hog does. `native_rate()` is what the UI words the toggle
+by: always on Linux, the setting on macOS, never on Windows.
 
-- `render::fill` is the one render function: silence unless playing or frozen, fade at unity
-  gain, no app volume (`ExclusiveOutput::set_volume` is a no-op). It runs in the device
-  callback or render thread, so everything it touches is lock-free.
-- `Backend::write` returns 0 unless the backend is in `STATE_PLAYING`; `pause` and `resume`
-  flip that state.
+- `render::fill` is the one render function of the hog, WASAPI and PipeWire backends:
+  silence unless playing or frozen, fade at unity gain, no app volume
+  (`ExclusiveOutput::set_volume` is a no-op). It runs in the device callback or render
+  thread, so everything it touches is lock-free. macOS native rate renders through its
+  `CpalOutputStream` (the shared callback, volume left at unity).
+- `Backend::write` returns 0 unless the backend plays (`STATE_PLAYING`, or the cpal
+  stream's own state for native rate); `pause` and `resume` flip that state.
 - A backend that cannot carry the source's rate and channels fails in `new`
   (`UnsupportedFormat` or a device error) and `Output` falls back to shared. Sample format:
-  macOS and Linux need f32 end to end and refuse otherwise; Windows converts to the integer
-  format the DAC accepts.
+  hog mode and Linux need f32 end to end and refuse otherwise; Windows converts to the
+  integer format the DAC accepts. macOS native rate fails only if the cpal stream can't
+  open: a rate the device refuses only logs and shows as a sample-rate mismatch, and the
+  cpal callback converts the sample format.
 - The backend's own state is published as `DeviceSnapshot` atomics (hardware volume, mute,
   device rate) and a bounded event queue (32, oldest dropped).
+- `release_paused` reaches a backend that keeps a silenced stream on pause (macOS native
+  rate, a cpal stream); the others stop on pause and ignore it.
 - `suppress_cleanup`, `allow_cleanup` and `original_rate` matter on macOS only; the others
   change no persistent device state.
 
@@ -225,3 +256,7 @@ Owner's calls; ask before changing.
   both paths, also in exclusive mode, and show up as bit-perfect issues.
 - No real-time promotion on Linux (it would need rtkit / libdbus); the decode thread is
   never real-time.
+- macOS offers native rate next to hog mode (the user picks which one the header button
+  turns on): only the device's rate changes, so system volume, volume keys and other apps
+  keep working. It follows the system default and restores the device's rate on leaving
+  the mode and on quit (`Output::shutdown`).

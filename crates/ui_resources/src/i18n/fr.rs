@@ -168,6 +168,8 @@ pub static FR: Strings = lang! {
     exclusive_mode_button_desc: "Afficher ou masquer le bouton du mode exclusif",
     native_rate_button: "Bouton de fréquence native",
     native_rate_button_desc: "Afficher ou masquer le bouton de fréquence native",
+    output_mode: "Mode du bouton",
+    output_mode_desc: "Le mode exclusif réserve le périphérique à Pawse seul. La fréquence native ne fait que passer le périphérique à la fréquence de chaque piste : le volume du système et les autres applis continuent de fonctionner.",
     device_picker_button: "Bouton de sortie audio",
     device_picker_button_desc: "Afficher ou masquer le sélecteur de périphérique de sortie. La diffusion vers AirPlay, Chromecast et DLNA s’y trouve aussi.",
     repeat_shuffle: "Répétition et aléatoire",

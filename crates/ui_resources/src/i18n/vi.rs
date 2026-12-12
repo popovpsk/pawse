@@ -168,6 +168,8 @@ pub static VI: Strings = lang! {
     exclusive_mode_button_desc: "Hiện hoặc ẩn nút chuyển chế độ độc quyền",
     native_rate_button: "Nút tần số lấy mẫu gốc",
     native_rate_button_desc: "Hiện hoặc ẩn nút tần số lấy mẫu gốc",
+    output_mode: "Chế độ nút",
+    output_mode_desc: "Chế độ độc quyền giữ thiết bị chỉ cho Pawse. Tần số lấy mẫu gốc chỉ chuyển thiết bị sang tần số của từng bản nhạc, nên âm lượng hệ thống và các ứng dụng khác vẫn hoạt động.",
     device_picker_button: "Nút đầu ra âm thanh",
     device_picker_button_desc: "Hiện hoặc ẩn bộ chọn thiết bị đầu ra. Phát trực tuyến tới AirPlay, Chromecast và DLNA cũng nằm ở đó.",
     repeat_shuffle: "Lặp và ngẫu nhiên",
