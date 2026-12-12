@@ -71,6 +71,7 @@ Not here: the facade, `render::fill`, swapping and fallback to shared
   rate. The rate is set every time, even if it reads as the target: right after a hog
   backend restores its rate the old value can still read back, and setting the same rate
   is a no-op. The wait polls both the nominal rate and the stream format.
+- `applies_volume` is true: `set_volume` goes to the cpal stream's app volume.
 - Fields drop in declaration order — stream, listeners, then `RateRestore` — so nothing
   plays while the rate goes back. `suppress_cleanup` / `original_rate` work as for hog
   mode, so a track change does not bounce through the original rate.

@@ -363,11 +363,11 @@ impl Output {
     }
 
     fn install_exclusive(&self, excl: exclusive::ExclusiveOutput, was_playing: bool) {
+        excl.set_volume(self.app_volume.load(Ordering::Relaxed));
         if was_playing {
             excl.resume();
         }
         *self.current.write() = Some(OutputMode::Exclusive(excl));
-        self.apply_current_volume();
     }
 
     fn follow_default_exclusive(&self) {
@@ -743,15 +743,21 @@ impl Output {
         self.app_volume.load(Ordering::Relaxed)
     }
 
-    /// Shared mode only — the exclusive path stays at unity gain by design.
     fn apply_current_volume(&self) {
-        if let Some(OutputMode::Shared(s)) = self.current.read().as_ref() {
-            s.set_volume(self.app_volume.load(Ordering::Relaxed));
+        let volume = self.app_volume.load(Ordering::Relaxed);
+        match self.current.read().as_ref() {
+            Some(OutputMode::Shared(s)) => s.set_volume(volume),
+            Some(OutputMode::Exclusive(e)) => e.set_volume(volume),
+            None => {}
         }
     }
 
     pub fn is_exclusive(&self) -> bool {
         matches!(*self.current.read(), Some(OutputMode::Exclusive(_)))
+    }
+
+    pub fn volume_locked(&self) -> bool {
+        matches!(&*self.current.read(), Some(OutputMode::Exclusive(e)) if !e.applies_volume())
     }
 
     pub fn set_equalized(&self, equalized: bool) {
@@ -1016,6 +1022,12 @@ impl Output {
                 }
                 if snap.hw_muted {
                     issues.push(BitPerfectIssue::SystemMuted);
+                }
+                let volume = self.app_volume.load(Ordering::Relaxed);
+                if excl.applies_volume()
+                    && calculate_volume_scaled(volume) < 1.0 - UNITY_VOLUME_TOLERANCE
+                {
+                    issues.push(BitPerfectIssue::AppVolumeNotUnity { current: volume });
                 }
                 if excl.is_playing()
                     && snap.device_sample_rate != 0

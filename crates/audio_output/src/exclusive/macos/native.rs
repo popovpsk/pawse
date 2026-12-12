@@ -99,6 +99,14 @@ impl Backend for NativeRateBackend {
         self.stream.release();
     }
 
+    fn set_volume(&self, volume: f32) {
+        self.stream.set_volume(volume);
+    }
+
+    fn applies_volume(&self) -> bool {
+        true
+    }
+
     fn is_playing(&self) -> bool {
         self.stream.is_playing()
     }

@@ -48,6 +48,10 @@ pub(crate) trait Backend: Send + Sync {
     fn pause(&self);
     fn resume(&self);
     fn release_paused(&self) {}
+    fn set_volume(&self, _: f32) {}
+    fn applies_volume(&self) -> bool {
+        false
+    }
     fn is_playing(&self) -> bool;
     fn begin_fade(&self, start: Option<f32>, target: f32, duration_ms: u32);
     fn take_fade_event(&self) -> Option<crate::FadeEvent>;
@@ -161,6 +165,10 @@ impl ExclusiveOutput {
         self.backend.release_paused();
     }
 
+    pub fn applies_volume(&self) -> bool {
+        self.backend.applies_volume()
+    }
+
     /// Whether the underlying device is still accessible.
     pub fn is_alive(&self) -> bool {
         self.backend.is_alive()
@@ -240,7 +248,7 @@ impl AudioOutput for ExclusiveOutput {
         self.backend.is_playing()
     }
 
-    /// No-op by design: exclusive mode keeps the digital path at unity gain,
-    /// so the in-app slider is locked and never reaches the device.
-    fn set_volume(&self, _: f32) {}
+    fn set_volume(&self, volume: f32) {
+        self.backend.set_volume(volume);
+    }
 }

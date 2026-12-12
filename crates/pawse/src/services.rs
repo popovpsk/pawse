@@ -299,7 +299,7 @@ impl Services {
         if self.player.is_casting() {
             self.player.leaves_volume_to_device()
         } else {
-            self.output.is_exclusive()
+            self.output.volume_locked()
         }
     }
 }

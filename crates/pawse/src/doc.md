@@ -792,9 +792,9 @@ Integrations:
 
 ## Volume (`volume.rs`)
 
-- `Services::volume_locked` (exclusive mode, or casting to a renderer that keeps its own
-  volume: `cast/doc.md`, Volume) disables the slider and icon, and `set_volume` returns
-  early. While locked the slider is parked at unity (exclusive mode takes the app gain
+- `Services::volume_locked` (`Output::volume_locked`: exclusive mode other than macOS
+  native rate, or casting to a renderer that keeps its own volume: `cast/doc.md`, Volume)
+  disables the slider and icon, and `set_volume` returns early. While locked the slider is parked at unity (exclusive mode takes the app gain
   out of the signal path); the user's level is kept and returns afterwards.
 - `set_volume` goes to the cast device when it owns the volume (not saved), else to
   `Output` and the app gain, and is saved. `effective_volume` is what the slider shows.
@@ -1405,7 +1405,7 @@ Engine, retry, rewrite rules: `scrobble/src/doc.md`; tables: `music_library/src/
   `Stopped` set Stopped only with no current track; `PositionChanged` is ignored while
   Stopped.
 - Linux only: the bridge publishes the volume to MPRIS: `services::effective_volume`, or
-  1.0 while `Services::volume_locked` (exclusive output, a cast device that owns its
+  1.0 while `Services::volume_locked` (locked exclusive output, a cast device that owns its
   volume). `republish_volume` runs at start, when `SettingsStore` or `CastState` changes
   (the globals the volume slider follows), on every engine event and from the exclusive
   toggle in `audio_settings.rs`: the lock is in neither global, the toggle covers a

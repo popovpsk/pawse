@@ -52,6 +52,9 @@ pub enum BitPerfectIssue {
     },
     /// Device hardware mute is on.
     SystemMuted,
+    AppVolumeNotUnity {
+        current: f32,
+    },
     /// Device sample rate doesn't match the source — CoreAudio is resampling.
     SampleRateMismatch {
         source: u32,

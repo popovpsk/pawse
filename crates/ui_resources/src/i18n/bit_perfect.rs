@@ -9,6 +9,8 @@ pub struct BitPerfectStrings {
     pub not_exclusive: SharedString,
     pub native_rate_off: SharedString,
     pub system_volume_t: SharedString,
+    pub app_volume_t: SharedString,
+    pub app_volume_desc: SharedString,
     pub system_muted: SharedString,
     pub sample_rate_t: SharedString,
     pub bit_depth_t: SharedString,
@@ -35,6 +37,10 @@ pub struct BitPerfectStrings {
 impl BitPerfectStrings {
     pub fn system_volume(&self, percent: u32) -> String {
         fill(&self.system_volume_t, &[&percent.to_string()])
+    }
+
+    pub fn app_volume(&self, percent: u32) -> String {
+        fill(&self.app_volume_t, &[&percent.to_string()])
     }
 
     pub fn sample_rate(&self, source: &str, device: &str) -> String {
@@ -82,6 +88,10 @@ static EN: BitPerfectStrings = BitPerfectStrings {
     not_exclusive: SharedString::new_static("Exclusive mode isn't active"),
     native_rate_off: SharedString::new_static("Native sample rate isn't active"),
     system_volume_t: SharedString::new_static("System volume is at {}%, not 100%"),
+    app_volume_t: SharedString::new_static("Pawse volume is at {}%, not 100%"),
+    app_volume_desc: SharedString::new_static(
+        "Pawse turns the sound down digitally before handing it to the system. To clear this, set the Pawse volume to 100% and control loudness with the device volume or a DAC or amplifier with its own volume knob.",
+    ),
     system_muted: SharedString::new_static("System sound is muted"),
     sample_rate_t: SharedString::new_static("The track is {}, but the device runs at {}"),
     bit_depth_t: SharedString::new_static("The track is {}-bit, the device gets 24 bits"),
@@ -138,6 +148,10 @@ static ZH: BitPerfectStrings = BitPerfectStrings {
     not_exclusive: SharedString::new_static("独占模式未生效"),
     native_rate_off: SharedString::new_static("原生采样率未生效"),
     system_volume_t: SharedString::new_static("系统音量为 {}%，而不是 100%"),
+    app_volume_t: SharedString::new_static("Pawse 音量为 {}%，而不是 100%"),
+    app_volume_desc: SharedString::new_static(
+        "Pawse 在把音频交给系统之前先以数字方式调小了声音。要消除这一项，请把 Pawse 音量调到 100%，并用设备音量或自带音量旋钮的 DAC、放大器调节音量。",
+    ),
     system_muted: SharedString::new_static("系统已静音"),
     sample_rate_t: SharedString::new_static("曲目为 {}，但设备运行在 {}"),
     bit_depth_t: SharedString::new_static("曲目为 {} 位，设备只收到 24 位"),
@@ -192,6 +206,10 @@ static PT: BitPerfectStrings = BitPerfectStrings {
     not_exclusive: SharedString::new_static("O modo exclusivo não está ativo"),
     native_rate_off: SharedString::new_static("A taxa nativa não está ativa"),
     system_volume_t: SharedString::new_static("O volume do sistema está em {}%, não em 100%"),
+    app_volume_t: SharedString::new_static("O volume do Pawse está em {}%, não em 100%"),
+    app_volume_desc: SharedString::new_static(
+        "O Pawse reduz o som digitalmente antes de entregá-lo ao sistema. Para resolver isso, coloque o volume do Pawse em 100% e controle o volume pelo dispositivo ou por um DAC ou amplificador com botão de volume próprio.",
+    ),
     system_muted: SharedString::new_static("O som do sistema está mudo"),
     sample_rate_t: SharedString::new_static("A faixa é de {}, mas o dispositivo está em {}"),
     bit_depth_t: SharedString::new_static("A faixa é de {} bits, o dispositivo recebe 24 bits"),
@@ -248,6 +266,10 @@ static RU: BitPerfectStrings = BitPerfectStrings {
     not_exclusive: SharedString::new_static("Эксклюзивный режим не активен"),
     native_rate_off: SharedString::new_static("Родная частота не активна"),
     system_volume_t: SharedString::new_static("Системная громкость {}%, а не 100%"),
+    app_volume_t: SharedString::new_static("Громкость Pawse {}%, а не 100%"),
+    app_volume_desc: SharedString::new_static(
+        "Pawse цифрово уменьшает громкость, прежде чем передать звук системе. Чтобы убрать этот пункт, поставьте громкость Pawse на 100% и регулируйте громкость устройства или ЦАП и усилителем со своей ручкой громкости.",
+    ),
     system_muted: SharedString::new_static("Системный звук выключен"),
     sample_rate_t: SharedString::new_static("Трек в {}, а устройство работает на {}"),
     bit_depth_t: SharedString::new_static("Трек {}-битный, а до устройства доходят 24 бита"),
@@ -304,6 +326,10 @@ static JA: BitPerfectStrings = BitPerfectStrings {
     not_exclusive: SharedString::new_static("排他モードが有効になっていません"),
     native_rate_off: SharedString::new_static("ネイティブサンプルレートが有効になっていません"),
     system_volume_t: SharedString::new_static("システム音量が 100% ではなく {}% です"),
+    app_volume_t: SharedString::new_static("Pawse の音量が 100% ではなく {}% です"),
+    app_volume_desc: SharedString::new_static(
+        "Pawse はシステムに渡す前に音量をデジタルで下げています。解消するには Pawse の音量を 100% にし、デバイスの音量か、音量ノブ付きの DAC やアンプで音量を調整してください。",
+    ),
     system_muted: SharedString::new_static("システムの音声がミュートされています"),
     sample_rate_t: SharedString::new_static("トラックは {} ですが、デバイスは {} で動作しています"),
     bit_depth_t: SharedString::new_static(
@@ -362,6 +388,10 @@ static DE: BitPerfectStrings = BitPerfectStrings {
     not_exclusive: SharedString::new_static("Exklusivmodus ist nicht aktiv"),
     native_rate_off: SharedString::new_static("Native Abtastrate ist nicht aktiv"),
     system_volume_t: SharedString::new_static("Systemlautstärke steht auf {} %, nicht auf 100 %"),
+    app_volume_t: SharedString::new_static("Pawse-Lautstärke steht auf {} %, nicht auf 100 %"),
+    app_volume_desc: SharedString::new_static(
+        "Pawse senkt die Lautstärke digital, bevor der Ton an das System geht. Um das zu beheben, stelle die Pawse-Lautstärke auf 100 % und regle die Lautstärke am Gerät oder an einem DAC oder Verstärker mit eigenem Lautstärkeregler.",
+    ),
     system_muted: SharedString::new_static("Systemton ist stummgeschaltet"),
     sample_rate_t: SharedString::new_static("Der Titel hat {}, das Gerät läuft mit {}"),
     bit_depth_t: SharedString::new_static("Der Titel hat {} Bit, beim Gerät kommen 24 Bit an"),
@@ -418,6 +448,10 @@ static FR: BitPerfectStrings = BitPerfectStrings {
     not_exclusive: SharedString::new_static("Le mode exclusif n'est pas actif"),
     native_rate_off: SharedString::new_static("La fréquence native n'est pas active"),
     system_volume_t: SharedString::new_static("Le volume système est à {} %, pas à 100 %"),
+    app_volume_t: SharedString::new_static("Le volume de Pawse est à {} %, pas à 100 %"),
+    app_volume_desc: SharedString::new_static(
+        "Pawse baisse le son numériquement avant de le transmettre au système. Pour corriger cela, mettez le volume de Pawse à 100 % et réglez le volume sur l'appareil ou sur un DAC ou un amplificateur doté de son propre bouton de volume.",
+    ),
     system_muted: SharedString::new_static("Le son du système est coupé"),
     sample_rate_t: SharedString::new_static("La piste est en {}, mais le périphérique tourne à {}"),
     bit_depth_t: SharedString::new_static("La piste est en {} bits, le périphérique en reçoit 24"),
@@ -474,6 +508,10 @@ static KO: BitPerfectStrings = BitPerfectStrings {
     not_exclusive: SharedString::new_static("독점 모드가 활성화되지 않았습니다"),
     native_rate_off: SharedString::new_static("네이티브 샘플 레이트가 활성화되지 않았습니다"),
     system_volume_t: SharedString::new_static("시스템 볼륨이 100%가 아닌 {}%입니다"),
+    app_volume_t: SharedString::new_static("Pawse 볼륨이 100%가 아닌 {}%입니다"),
+    app_volume_desc: SharedString::new_static(
+        "Pawse가 시스템에 소리를 넘기기 전에 디지털로 볼륨을 줄이고 있습니다. 이를 해결하려면 Pawse 볼륨을 100%로 두고 장치 볼륨이나 자체 볼륨 노브가 있는 DAC 또는 앰프로 음량을 조절하세요.",
+    ),
     system_muted: SharedString::new_static("시스템 소리가 음소거되어 있습니다"),
     sample_rate_t: SharedString::new_static("트랙은 {}인데 장치는 {}로 동작 중입니다"),
     bit_depth_t: SharedString::new_static("트랙은 {}비트인데 장치에는 24비트만 전달됩니다"),
@@ -530,6 +568,10 @@ static IT: BitPerfectStrings = BitPerfectStrings {
     not_exclusive: SharedString::new_static("La modalità esclusiva non è attiva"),
     native_rate_off: SharedString::new_static("La frequenza nativa non è attiva"),
     system_volume_t: SharedString::new_static("Il volume di sistema è al {}%, non al 100%"),
+    app_volume_t: SharedString::new_static("Il volume di Pawse è al {}%, non al 100%"),
+    app_volume_desc: SharedString::new_static(
+        "Pawse abbassa il suono in digitale prima di passarlo al sistema. Per risolvere, porta il volume di Pawse al 100% e regola il volume dal dispositivo o da un DAC o amplificatore con una propria manopola del volume.",
+    ),
     system_muted: SharedString::new_static("L'audio di sistema è disattivato"),
     sample_rate_t: SharedString::new_static("La traccia è a {}, ma il dispositivo funziona a {}"),
     bit_depth_t: SharedString::new_static("La traccia è a {} bit, al dispositivo arrivano 24 bit"),
@@ -586,6 +628,10 @@ static TR: BitPerfectStrings = BitPerfectStrings {
     not_exclusive: SharedString::new_static("Özel mod etkin değil"),
     native_rate_off: SharedString::new_static("Doğal örnekleme hızı etkin değil"),
     system_volume_t: SharedString::new_static("Sistem ses düzeyi %{}, %100 değil"),
+    app_volume_t: SharedString::new_static("Pawse ses düzeyi %{}, %100 değil"),
+    app_volume_desc: SharedString::new_static(
+        "Pawse sesi sisteme vermeden önce dijital olarak kısıyor. Bunu gidermek için Pawse ses düzeyini %100'e getirin ve sesi cihaz ses düzeyiyle ya da kendi ses düğmesi olan bir DAC veya amfiyle ayarlayın.",
+    ),
     system_muted: SharedString::new_static("Sistem sesi kapalı"),
     sample_rate_t: SharedString::new_static("Parça {}, ama aygıt {} hızında çalışıyor"),
     bit_depth_t: SharedString::new_static("Parça {} bit, aygıta 24 bit ulaşıyor"),
@@ -642,6 +688,10 @@ static PL: BitPerfectStrings = BitPerfectStrings {
     not_exclusive: SharedString::new_static("Tryb wyłączny nie jest aktywny"),
     native_rate_off: SharedString::new_static("Natywna częstotliwość nie jest aktywna"),
     system_volume_t: SharedString::new_static("Głośność systemu wynosi {}%, a nie 100%"),
+    app_volume_t: SharedString::new_static("Głośność Pawse wynosi {}%, a nie 100%"),
+    app_volume_desc: SharedString::new_static(
+        "Pawse cyfrowo ścisza dźwięk, zanim przekaże go systemowi. Aby to usunąć, ustaw głośność Pawse na 100% i reguluj głośność urządzenia albo przetwornikiem DAC lub wzmacniaczem z własnym pokrętłem głośności.",
+    ),
     system_muted: SharedString::new_static("Dźwięk systemu jest wyciszony"),
     sample_rate_t: SharedString::new_static("Utwór ma {}, a urządzenie pracuje z {}"),
     bit_depth_t: SharedString::new_static("Utwór jest {}-bitowy, do urządzenia trafiają 24 bity"),
@@ -698,6 +748,10 @@ static NL: BitPerfectStrings = BitPerfectStrings {
     not_exclusive: SharedString::new_static("Exclusieve modus is niet actief"),
     native_rate_off: SharedString::new_static("Native samplefrequentie is niet actief"),
     system_volume_t: SharedString::new_static("Systeemvolume staat op {}%, niet op 100%"),
+    app_volume_t: SharedString::new_static("Pawse-volume staat op {}%, niet op 100%"),
+    app_volume_desc: SharedString::new_static(
+        "Pawse zet het geluid digitaal zachter voordat het naar het systeem gaat. Om dit op te lossen, zet je het Pawse-volume op 100% en regel je het volume met het apparaatvolume of een DAC of versterker met een eigen volumeknop.",
+    ),
     system_muted: SharedString::new_static("Systeemgeluid is gedempt"),
     sample_rate_t: SharedString::new_static("Het nummer is {}, maar het apparaat draait op {}"),
     bit_depth_t: SharedString::new_static("Het nummer is {}-bit, het apparaat krijgt 24 bit"),
@@ -754,6 +808,10 @@ static UK: BitPerfectStrings = BitPerfectStrings {
     not_exclusive: SharedString::new_static("Ексклюзивний режим не активний"),
     native_rate_off: SharedString::new_static("Рідна частота не активна"),
     system_volume_t: SharedString::new_static("Системна гучність {}%, а не 100%"),
+    app_volume_t: SharedString::new_static("Гучність Pawse {}%, а не 100%"),
+    app_volume_desc: SharedString::new_static(
+        "Pawse цифрово зменшує гучність, перш ніж передати звук системі. Щоб прибрати цей пункт, поставте гучність Pawse на 100% і регулюйте гучність пристрою або ЦАП чи підсилювачем із власною ручкою гучності.",
+    ),
     system_muted: SharedString::new_static("Системний звук вимкнено"),
     sample_rate_t: SharedString::new_static("Трек у {}, а пристрій працює на {}"),
     bit_depth_t: SharedString::new_static("Трек {}-бітний, а до пристрою доходять 24 біти"),
@@ -810,6 +868,10 @@ static VI: BitPerfectStrings = BitPerfectStrings {
     not_exclusive: SharedString::new_static("Chế độ độc quyền chưa hoạt động"),
     native_rate_off: SharedString::new_static("Tần số lấy mẫu gốc chưa hoạt động"),
     system_volume_t: SharedString::new_static("Âm lượng hệ thống đang ở {}%, không phải 100%"),
+    app_volume_t: SharedString::new_static("Âm lượng Pawse đang ở {}%, không phải 100%"),
+    app_volume_desc: SharedString::new_static(
+        "Pawse giảm âm lượng bằng kỹ thuật số trước khi chuyển âm thanh cho hệ thống. Để khắc phục, hãy đặt âm lượng Pawse ở 100% và điều chỉnh âm lượng trên thiết bị hoặc bằng DAC hay bộ khuếch đại có núm âm lượng riêng.",
+    ),
     system_muted: SharedString::new_static("Âm thanh hệ thống đang bị tắt"),
     sample_rate_t: SharedString::new_static("Bản nhạc là {}, nhưng thiết bị đang chạy ở {}"),
     bit_depth_t: SharedString::new_static("Bản nhạc là {} bit, thiết bị chỉ nhận 24 bit"),
@@ -866,6 +928,10 @@ static ID: BitPerfectStrings = BitPerfectStrings {
     not_exclusive: SharedString::new_static("Mode eksklusif tidak aktif"),
     native_rate_off: SharedString::new_static("Laju sampel asli tidak aktif"),
     system_volume_t: SharedString::new_static("Volume sistem {}%, bukan 100%"),
+    app_volume_t: SharedString::new_static("Volume Pawse {}%, bukan 100%"),
+    app_volume_desc: SharedString::new_static(
+        "Pawse mengecilkan suara secara digital sebelum menyerahkannya ke sistem. Untuk menghilangkannya, atur volume Pawse ke 100% dan kendalikan kerasnya suara lewat volume perangkat atau DAC atau amplifier yang punya kenop volume sendiri.",
+    ),
     system_muted: SharedString::new_static("Suara sistem dibisukan"),
     sample_rate_t: SharedString::new_static("Lagu ini {}, tetapi perangkat berjalan di {}"),
     bit_depth_t: SharedString::new_static("Lagu ini {}-bit, perangkat hanya menerima 24 bit"),
@@ -922,6 +988,10 @@ static TH: BitPerfectStrings = BitPerfectStrings {
     not_exclusive: SharedString::new_static("โหมดเอกสิทธิ์ไม่ได้ทำงาน"),
     native_rate_off: SharedString::new_static("อัตราสุ่มตัวอย่างดั้งเดิมไม่ได้ทำงาน"),
     system_volume_t: SharedString::new_static("ระดับเสียงระบบอยู่ที่ {}% ไม่ใช่ 100%"),
+    app_volume_t: SharedString::new_static("ระดับเสียงของ Pawse อยู่ที่ {}% ไม่ใช่ 100%"),
+    app_volume_desc: SharedString::new_static(
+        "Pawse ลดเสียงแบบดิจิทัลก่อนส่งเสียงให้ระบบ หากต้องการแก้ ให้ตั้งระดับเสียงของ Pawse เป็น 100% แล้วปรับความดังด้วยระดับเสียงของอุปกรณ์ หรือ DAC หรือแอมป์ที่มีปุ่มปรับเสียงของตัวเอง",
+    ),
     system_muted: SharedString::new_static("ระบบปิดเสียงอยู่"),
     sample_rate_t: SharedString::new_static("แทร็กเป็น {} แต่อุปกรณ์ทำงานที่ {}"),
     bit_depth_t: SharedString::new_static("แทร็กเป็น {} บิต แต่อุปกรณ์ได้รับเพียง 24 บิต"),
@@ -978,6 +1048,10 @@ static CS: BitPerfectStrings = BitPerfectStrings {
     not_exclusive: SharedString::new_static("Exkluzivní režim není aktivní"),
     native_rate_off: SharedString::new_static("Nativní vzorkovací frekvence není aktivní"),
     system_volume_t: SharedString::new_static("Hlasitost systému je {} %, ne 100 %"),
+    app_volume_t: SharedString::new_static("Hlasitost Pawse je {} %, ne 100 %"),
+    app_volume_desc: SharedString::new_static(
+        "Pawse digitálně ztišuje zvuk dřív, než ho předá systému. Chcete-li to odstranit, nastavte hlasitost Pawse na 100 % a hlasitost ovládejte na zařízení nebo převodníkem DAC či zesilovačem s vlastním knoflíkem hlasitosti.",
+    ),
     system_muted: SharedString::new_static("Zvuk systému je ztlumený"),
     sample_rate_t: SharedString::new_static("Skladba má {}, ale zařízení běží na {}"),
     bit_depth_t: SharedString::new_static("Skladba je {}bitová, do zařízení jde 24 bitů"),
@@ -1034,6 +1108,10 @@ static SV: BitPerfectStrings = BitPerfectStrings {
     not_exclusive: SharedString::new_static("Exklusivt läge är inte aktivt"),
     native_rate_off: SharedString::new_static("Native samplingsfrekvens är inte aktiv"),
     system_volume_t: SharedString::new_static("Systemvolymen är {} %, inte 100 %"),
+    app_volume_t: SharedString::new_static("Pawse-volymen är {} %, inte 100 %"),
+    app_volume_desc: SharedString::new_static(
+        "Pawse sänker ljudet digitalt innan det lämnas till systemet. Åtgärda det genom att sätta Pawse-volymen på 100 % och styra ljudnivån med enhetens volym eller en DAC eller förstärkare med egen volymratt.",
+    ),
     system_muted: SharedString::new_static("Systemljudet är avstängt"),
     sample_rate_t: SharedString::new_static("Låten är {}, men enheten går på {}"),
     bit_depth_t: SharedString::new_static("Låten är {}-bitars, enheten får 24 bitar"),
@@ -1090,6 +1168,10 @@ static HI: BitPerfectStrings = BitPerfectStrings {
     not_exclusive: SharedString::new_static("एक्सक्लूसिव मोड सक्रिय नहीं है"),
     native_rate_off: SharedString::new_static("मूल सैंपल दर सक्रिय नहीं है"),
     system_volume_t: SharedString::new_static("सिस्टम वॉल्यूम {}% है, 100% नहीं"),
+    app_volume_t: SharedString::new_static("Pawse वॉल्यूम {}% है, 100% नहीं"),
+    app_volume_desc: SharedString::new_static(
+        "Pawse सिस्टम को ऑडियो सौंपने से पहले आवाज़ को डिजिटल रूप से कम कर देता है। इसे हटाने के लिए Pawse वॉल्यूम 100% पर रखें और आवाज़ डिवाइस वॉल्यूम से या अपने वॉल्यूम नॉब वाले DAC या एम्पलीफ़ायर से नियंत्रित करें।",
+    ),
     system_muted: SharedString::new_static("सिस्टम की आवाज़ म्यूट है"),
     sample_rate_t: SharedString::new_static("ट्रैक {} का है, लेकिन डिवाइस {} पर चल रहा है"),
     bit_depth_t: SharedString::new_static("ट्रैक {}-बिट का है, डिवाइस तक 24 बिट पहुँचते हैं"),
@@ -1146,6 +1228,10 @@ static ES: BitPerfectStrings = BitPerfectStrings {
     not_exclusive: SharedString::new_static("El modo exclusivo no está activo"),
     native_rate_off: SharedString::new_static("La frecuencia nativa no está activa"),
     system_volume_t: SharedString::new_static("El volumen del sistema está al {} %, no al 100 %"),
+    app_volume_t: SharedString::new_static("El volumen de Pawse está al {} %, no al 100 %"),
+    app_volume_desc: SharedString::new_static(
+        "Pawse baja el sonido digitalmente antes de entregarlo al sistema. Para solucionarlo, pon el volumen de Pawse al 100 % y controla el volumen desde el dispositivo o con un DAC o amplificador con su propio mando de volumen.",
+    ),
     system_muted: SharedString::new_static("El sonido del sistema está silenciado"),
     sample_rate_t: SharedString::new_static("La pista es de {}, pero el dispositivo funciona a {}"),
     bit_depth_t: SharedString::new_static("La pista es de {} bits, el dispositivo recibe 24 bits"),

@@ -66,7 +66,10 @@ picker and settings (`pawse/src/doc.md`), the per-platform exclusive paths
   `UNITY_VOLUME_TOLERANCE` of 1, so a near-unity signal stays untouched; the bit-perfect
   indicator uses the same tolerance so the two cannot disagree.
 - App volume goes through `calculate_volume_scaled`. `Output` keeps it (`app_volume`)
-  across an exclusive round trip; exclusive ignores it (unity, slider locked).
+  across an exclusive round trip; exclusive ignores it (unity, slider locked) unless the
+  backend `applies_volume` — only macOS native rate, through its `CpalOutputStream`.
+  `Output::volume_locked` is exclusive without that. `install_exclusive` sets the volume
+  before resuming, so a rebuild never plays a callback at full gain.
 
 ## Swapping streams (`Output`)
 
@@ -178,9 +181,9 @@ by: always on Linux, the setting on macOS, never on Windows.
 
 - `render::fill` is the one render function of the hog, WASAPI and PipeWire backends:
   silence unless playing or frozen, fade at unity gain, no app volume
-  (`ExclusiveOutput::set_volume` is a no-op). It runs in the device callback or render
+  (`Backend::set_volume` defaults to a no-op). It runs in the device callback or render
   thread, so everything it touches is lock-free. macOS native rate renders through its
-  `CpalOutputStream` (the shared callback, volume left at unity).
+  `CpalOutputStream` (the shared callback, app volume applied).
 - `Backend::write` returns 0 unless the backend plays (`STATE_PLAYING`, or the cpal
   stream's own state for native rate); `pause` and `resume` flip that state.
 - A backend that cannot carry the source's rate and channels fails in `new`
@@ -222,9 +225,10 @@ by: always on Linux, the setting on macOS, never on Windows.
 
 `Output::bit_perfect_status` reads atomics only, no syscalls. `write` records the source
 rate and bit depth; the exclusive backend's `DeviceSnapshot` gives hardware volume, mute
-and device rate. Issues: not exclusive; system volume below unity; muted; sample-rate
-mismatch (only while playing and only when the device rate is known); source deeper than 24
-bits (f32 keeps 24 mantissa bits); the equalizer is on (`set_equalized`, from the engine
+and device rate. Issues: not exclusive; system volume below unity; muted; app volume
+below unity (only for a backend that applies it, by the same scaled value and tolerance as
+`apply_fade_gain`); sample-rate mismatch (only while playing and only when the device rate
+is known); source deeper than 24 bits (f32 keeps 24 mantissa bits); the equalizer is on (`set_equalized`, from the engine
 when its processor starts or stops and from the Tools page on a change); normalization
 changes the level (`set_normalized`, from the engine when its gain stage leaves or returns
 to unity and from the setting when it is turned off); no source.
@@ -258,5 +262,7 @@ Owner's calls; ask before changing.
   never real-time.
 - macOS offers native rate next to hog mode (the user picks which one the header button
   turns on): only the device's rate changes, so system volume, volume keys and other apps
-  keep working. It follows the system default and restores the device's rate on leaving
-  the mode and on quit (`Output::shutdown`).
+  keep working. The app volume slider stays live there (macOS has no system volume for a
+  device without a hardware control); below 100% it is a bit-perfect issue. It follows the
+  system default and restores the device's rate on leaving the mode and on quit
+  (`Output::shutdown`).

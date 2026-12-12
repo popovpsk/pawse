@@ -152,6 +152,9 @@ fn issue_label(issue: &BitPerfectIssue, native_rate: bool) -> SharedString {
             s.system_volume((current * 100.).round() as u32).into()
         }
         BitPerfectIssue::SystemMuted => s.system_muted.clone(),
+        BitPerfectIssue::AppVolumeNotUnity { current } => {
+            s.app_volume((current * 100.).round() as u32).into()
+        }
         BitPerfectIssue::SampleRateMismatch { source, device } => {
             s.sample_rate(&khz(*source), &khz(*device)).into()
         }
@@ -171,6 +174,9 @@ fn issue_details(issue: &BitPerfectIssue) -> Vec<SharedString> {
             s.system_volume_caution.clone(),
         ],
         BitPerfectIssue::SystemMuted => vec![s.system_muted_desc.clone()],
+        BitPerfectIssue::AppVolumeNotUnity { .. } => {
+            vec![s.app_volume_desc.clone(), s.system_volume_caution.clone()]
+        }
         BitPerfectIssue::SampleRateMismatch { .. } => vec![s.sample_rate_desc.clone()],
         BitPerfectIssue::BitDepthExceedsContainer { .. } => vec![s.bit_depth_desc.clone()],
         BitPerfectIssue::Equalizer => vec![s.equalizer_desc.clone()],
