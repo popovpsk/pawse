@@ -57,7 +57,9 @@ macOS · Windows · Linux
 
 ### macOS
 
-**Apple Silicon (M1 and newer)** — [`arm64-dmg`](https://popovpsk.github.io/pawse/dl/macos-arm64)
+|  | Apple Silicon *(M1 and newer)* | Intel |
+|---|---|---|
+| **dmg** *(self-updating)* | [`arm64-dmg`](https://popovpsk.github.io/pawse/dl/macos-arm64) | [`x64-dmg`](https://popovpsk.github.io/pawse/dl/macos-x64) |
 
 Open the dmg and move `Pawse.app` to Applications. Builds are unsigned, so macOS blocks the first launch — clear it either way:
 
