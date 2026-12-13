@@ -168,6 +168,8 @@ pub static TR: Strings = lang! {
     exclusive_mode_button_desc: "Özel mod düğmesini göster veya gizle",
     native_rate_button: "Doğal örnekleme hızı düğmesi",
     native_rate_button_desc: "Doğal örnekleme hızı düğmesini göster veya gizle",
+    bit_perfect_indicator: "Bit-perfect göstergesi",
+    bit_perfect_indicator_desc: "Aygıtın dosya verilerini değiştirilmeden alıp almadığını gösteren simgeyi göster veya gizle",
     output_mode: "Düğme modu",
     output_mode_desc: "Özel mod aygıtı yalnızca Pawse'ye ayırır. Doğal örnekleme hızı ise aygıtı yalnızca her parçanın hızına geçirir; sistem ses düzeyi ve diğer uygulamalar çalışmaya devam eder.",
     device_picker_button: "Ses çıkışı düğmesi",

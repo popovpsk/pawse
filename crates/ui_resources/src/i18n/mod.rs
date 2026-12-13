@@ -239,6 +239,8 @@ pub struct Strings {
     pub exclusive_mode_button_desc: SharedString,
     pub native_rate_button: SharedString,
     pub native_rate_button_desc: SharedString,
+    pub bit_perfect_indicator: SharedString,
+    pub bit_perfect_indicator_desc: SharedString,
     pub output_mode: SharedString,
     pub output_mode_desc: SharedString,
     pub device_picker_button: SharedString,

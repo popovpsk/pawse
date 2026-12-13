@@ -168,6 +168,8 @@ pub static DE: Strings = lang! {
     exclusive_mode_button_desc: "Schalter für den Exklusivmodus anzeigen oder ausblenden",
     native_rate_button: "Schalter für native Abtastrate",
     native_rate_button_desc: "Den Schalter für die native Abtastrate ein- oder ausblenden",
+    bit_perfect_indicator: "Bit-perfekt-Anzeige",
+    bit_perfect_indicator_desc: "Das Symbol ein- oder ausblenden, das zeigt, ob das Gerät die Daten der Datei unverändert erhält",
     output_mode: "Schaltermodus",
     output_mode_desc: "Der Exklusivmodus reserviert das Gerät allein für Pawse. Die native Abtastrate stellt das Gerät nur auf die Rate jedes Titels um, Systemlautstärke und andere Apps funktionieren weiter.",
     device_picker_button: "Audioausgabe-Schaltfläche",

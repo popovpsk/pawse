@@ -235,10 +235,13 @@ impl Render for AudioSettings {
         };
         self.seen_bit_perfect.clone_from(&bit_perfect);
         let casting = self.casting_to.is_some();
-        let bit_perfect = bit_perfect.filter(|_| !casting).map(|status| {
-            let is_perfect = status.is_bit_perfect();
-            (is_perfect, self.bit_perfect_tooltip(status, native_rate))
-        });
+        let show_indicator = cx.global::<SettingsStore>().show_bit_perfect_indicator();
+        let bit_perfect = bit_perfect
+            .filter(|_| !casting && show_indicator)
+            .map(|status| {
+                let is_perfect = status.is_bit_perfect();
+                (is_perfect, self.bit_perfect_tooltip(status, native_rate))
+            });
         let show_hog =
             !casting && native_mode_available() && cx.global::<SettingsStore>().show_hog_button();
         let show_device_picker = cx.global::<SettingsStore>().show_device_picker();

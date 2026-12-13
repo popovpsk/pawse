@@ -529,6 +529,30 @@ fn top_bar_group(show_hog_button: bool, native_rate_mode: bool) -> SettingGroup 
         );
     }
 
+    if audio_output::native_mode_available() && show_hog_button {
+        group = group.item(
+            SettingItem::new(
+                tr().bit_perfect_indicator.clone(),
+                SettingField::render(|_window, cx: &mut App| {
+                    let show = cx.global::<SettingsStore>().show_bit_perfect_indicator();
+                    h_flex().items_center().justify_end().child(
+                        Switch::new("bit-perfect-indicator-toggle")
+                            .checked(show)
+                            .on_click(|new_val, _, cx| {
+                                if let Err(e) = cx
+                                    .global_mut::<SettingsStore>()
+                                    .set_show_bit_perfect_indicator(*new_val)
+                                {
+                                    notify_save_error(cx, e);
+                                }
+                            }),
+                    )
+                }),
+            )
+            .description(tr().bit_perfect_indicator_desc.clone()),
+        );
+    }
+
     group.item(
         SettingItem::new(
             tr().device_picker_button.clone(),

@@ -168,6 +168,8 @@ pub static PT: Strings = lang! {
     exclusive_mode_button_desc: "Mostrar ou ocultar o botão de modo exclusivo",
     native_rate_button: "Botão de taxa nativa",
     native_rate_button_desc: "Mostrar ou ocultar o botão de taxa de amostragem nativa",
+    bit_perfect_indicator: "Indicador bit-perfect",
+    bit_perfect_indicator_desc: "Mostrar ou ocultar o ícone que indica se o dispositivo recebe os dados do arquivo sem alterações",
     output_mode: "Modo do botão",
     output_mode_desc: "O modo exclusivo reserva o dispositivo só para o Pawse. A taxa nativa apenas muda o dispositivo para a taxa de cada faixa, então o volume do sistema e os outros apps continuam funcionando.",
     device_picker_button: "Botão de saída de áudio",

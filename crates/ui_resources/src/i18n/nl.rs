@@ -168,6 +168,8 @@ pub static NL: Strings = lang! {
     exclusive_mode_button_desc: "Toon of verberg de schakelaar voor exclusieve modus",
     native_rate_button: "Knop voor native samplefrequentie",
     native_rate_button_desc: "De schakelaar voor native samplefrequentie tonen of verbergen",
+    bit_perfect_indicator: "Bit-perfect-indicator",
+    bit_perfect_indicator_desc: "Het pictogram tonen of verbergen dat aangeeft of het apparaat de gegevens van het bestand ongewijzigd ontvangt",
     output_mode: "Knopmodus",
     output_mode_desc: "De exclusieve modus reserveert het apparaat alleen voor Pawse. Native samplefrequentie zet het apparaat alleen op de frequentie van elk nummer, dus het systeemvolume en andere apps blijven werken.",
     device_picker_button: "Knop audio-uitvoer",

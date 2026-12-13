@@ -168,6 +168,8 @@ pub static FR: Strings = lang! {
     exclusive_mode_button_desc: "Afficher ou masquer le bouton du mode exclusif",
     native_rate_button: "Bouton de fréquence native",
     native_rate_button_desc: "Afficher ou masquer le bouton de fréquence native",
+    bit_perfect_indicator: "Indicateur bit-perfect",
+    bit_perfect_indicator_desc: "Afficher ou masquer l'icône qui indique si le périphérique reçoit les données du fichier sans modification",
     output_mode: "Mode du bouton",
     output_mode_desc: "Le mode exclusif réserve le périphérique à Pawse seul. La fréquence native ne fait que passer le périphérique à la fréquence de chaque piste : le volume du système et les autres applis continuent de fonctionner.",
     device_picker_button: "Bouton de sortie audio",

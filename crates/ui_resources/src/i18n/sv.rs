@@ -168,6 +168,8 @@ pub static SV: Strings = lang! {
     exclusive_mode_button_desc: "Visa eller dölj knappen för exklusivt läge",
     native_rate_button: "Knapp för native samplingsfrekvens",
     native_rate_button_desc: "Visa eller dölj växlingen för native samplingsfrekvens",
+    bit_perfect_indicator: "Bit-perfect-indikator",
+    bit_perfect_indicator_desc: "Visa eller dölj ikonen som visar om enheten får filens data oförändrade",
     output_mode: "Knappläge",
     output_mode_desc: "Exklusivt läge reserverar enheten enbart för Pawse. Native samplingsfrekvens växlar bara enheten till varje låts frekvens, så systemvolymen och andra appar fortsätter att fungera.",
     device_picker_button: "Knapp för ljudutgång",

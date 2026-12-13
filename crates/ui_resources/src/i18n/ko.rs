@@ -168,6 +168,8 @@ pub static KO: Strings = lang! {
     exclusive_mode_button_desc: "독점 모드 토글을 표시하거나 숨깁니다",
     native_rate_button: "네이티브 샘플 레이트 버튼",
     native_rate_button_desc: "네이티브 샘플 레이트 토글을 표시하거나 숨깁니다",
+    bit_perfect_indicator: "비트 퍼펙트 표시",
+    bit_perfect_indicator_desc: "파일 데이터가 그대로 기기에 전달되는지 알려 주는 아이콘을 표시하거나 숨깁니다",
     output_mode: "버튼 모드",
     output_mode_desc: "독점 모드는 장치를 Pawse만 쓰도록 점유합니다. 네이티브 샘플 레이트는 장치를 트랙마다 해당 레이트로 전환할 뿐이라 시스템 볼륨과 다른 앱이 그대로 동작합니다.",
     device_picker_button: "오디오 출력 버튼",

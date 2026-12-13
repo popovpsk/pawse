@@ -168,6 +168,8 @@ pub static EN: Strings = lang! {
     exclusive_mode_button_desc: "Show or hide the exclusive mode (hog) toggle",
     native_rate_button: "Native sample rate button",
     native_rate_button_desc: "Show or hide the native sample rate toggle",
+    bit_perfect_indicator: "Bit-perfect indicator",
+    bit_perfect_indicator_desc: "Show or hide the icon that tells whether the device gets the file's data unchanged",
     output_mode: "Button mode",
     output_mode_desc: "Exclusive mode takes the device for Pawse alone. Native sample rate only switches the device to each track's rate, so the system volume and other apps keep working.",
     device_picker_button: "Audio output button",

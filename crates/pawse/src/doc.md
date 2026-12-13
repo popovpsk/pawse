@@ -818,7 +818,9 @@ Integrations:
 ## Output picker and devices (`audio_settings.rs`, `bit_perfect_info.rs`, `main.rs`)
 
 - Header controls, left to right: bit-perfect indicator (only in exclusive/native-rate
-  mode), exclusive toggle (needs `native_mode_available()` and `show_hog_button`), device
+  mode and with `show_bit_perfect_indicator`, on by default; its Settings switch shows only
+  while the toggle does, since without it the mode cannot be entered), exclusive toggle
+  (needs `native_mode_available()` and `show_hog_button`), device
   popover (`show_device_picker`). While casting the first two are hidden: they describe
   the local output. The toggle and the bit-perfect texts say "native sample rate" when
   `Output::native_rate()` (always on Linux; on macOS the `native_rate_mode` setting, which

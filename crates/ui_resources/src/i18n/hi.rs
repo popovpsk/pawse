@@ -168,6 +168,8 @@ pub static HI: Strings = lang! {
     exclusive_mode_button_desc: "एक्सक्लूसिव मोड टॉगल दिखाएँ या छिपाएँ",
     native_rate_button: "मूल सैंपल दर बटन",
     native_rate_button_desc: "मूल सैंपल दर टॉगल दिखाएँ या छिपाएँ",
+    bit_perfect_indicator: "बिट-परफ़ेक्ट संकेतक",
+    bit_perfect_indicator_desc: "वह आइकन दिखाएँ या छिपाएँ जो बताता है कि डिवाइस को फ़ाइल का डेटा बिना बदलाव के मिल रहा है या नहीं",
     output_mode: "बटन मोड",
     output_mode_desc: "एक्सक्लूसिव मोड डिवाइस को सिर्फ़ Pawse के लिए ले लेता है। मूल सैंपल दर बस डिवाइस को हर ट्रैक की दर पर बदल देती है, इसलिए सिस्टम वॉल्यूम और दूसरे ऐप काम करते रहते हैं।",
     device_picker_button: "ऑडियो आउटपुट बटन",
