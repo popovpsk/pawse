@@ -1,18 +1,16 @@
 use std::time::Duration;
 
-use chrono::{Days, NaiveDate, NaiveDateTime, NaiveTime, TimeDelta, Timelike};
+use chrono::{Days, NaiveDate, NaiveDateTime, TimeDelta, Timelike};
 
-pub fn time_of_day(minute_of_day: u16) -> NaiveTime {
-    NaiveTime::from_hms_opt(
-        u32::from(minute_of_day / 60),
-        u32::from(minute_of_day % 60),
-        0,
-    )
-    .unwrap_or(NaiveTime::MIN)
+pub fn time_of_day(minute_of_day: u16) -> jiff::civil::Time {
+    let Ok(hour) = i8::try_from(minute_of_day / 60) else {
+        return jiff::civil::Time::MIN;
+    };
+    jiff::civil::Time::new(hour, (minute_of_day % 60) as i8, 0, 0).unwrap_or(jiff::civil::Time::MIN)
 }
 
-pub fn minute_of_day(time: NaiveTime) -> u16 {
-    (time.hour() * 60 + time.minute()) as u16
+pub fn minute_of_day(time: jiff::civil::Time) -> u16 {
+    time.hour() as u16 * 60 + time.minute() as u16
 }
 
 pub fn fade_window(enabled: bool, fade_secs: u32, span: Duration) -> Duration {
@@ -39,7 +37,7 @@ pub fn settled_fade(current: Duration, wanted: Duration, remaining: Duration) ->
 }
 
 pub fn window_opened_on(now: NaiveDateTime, from_min: u16, until_min: u16) -> Option<NaiveDate> {
-    let minute = minute_of_day(now.time());
+    let minute = (now.hour() * 60 + now.minute()) as u16;
     let today = now.date();
     let yesterday = || today.checked_sub_days(Days::new(1));
     if from_min == until_min {
@@ -194,7 +192,7 @@ mod tests {
 
     #[test]
     fn seconds_are_ignored_by_minute_of_day() {
-        let time = NaiveTime::from_hms_opt(6, 5, 59).unwrap();
+        let time = jiff::civil::Time::new(6, 5, 59, 0).unwrap();
         assert_eq!(minute_of_day(time), 6 * 60 + 5);
     }
 

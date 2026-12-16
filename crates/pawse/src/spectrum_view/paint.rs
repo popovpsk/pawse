@@ -1,7 +1,7 @@
 use gpui::{
-    App, Bounds, ContentMask, Font, FontWeight, Hsla, Path, Pixels, Point, ShapedLine,
-    SharedString, TextAlign, TextRun, Window, fill, linear_color_stop, linear_gradient, point, px,
-    size,
+    App, Bounds, ContentMask, Font, FontWeight, Hsla, LineJoin, Path, PathBuilder, PathStyle,
+    Pixels, Point, ShapedLine, SharedString, StrokeOptions, TextAlign, TextRun, Window, fill,
+    linear_color_stop, linear_gradient, point, px, size,
 };
 use spectrum::{Analyzer, ZONES, position, zone_of};
 
@@ -16,8 +16,7 @@ const COVER_INK_DARK_MAX_L: f32 = 0.4;
 const COVER_INK_LIGHT_MIN_L: f32 = 0.72;
 const FLATNESS: f32 = 0.1;
 const MAX_STEPS: usize = 16;
-const MITER_MIN: f32 = 0.5;
-const SOLID: (Point<f32>, Point<f32>, Point<f32>) = (point(0., 1.), point(0., 1.), point(0., 1.));
+const MITER_LIMIT: f32 = 2.;
 const COVER_RANGE: (f32, f32) = (-20., -76.);
 const SILHOUETTE_RANGE: (f32, f32) = (-22., -74.);
 const SILHOUETTE_POINTS: f32 = 400.;
@@ -645,9 +644,11 @@ fn curve(
     if line.len() < 2 {
         return;
     }
-    if let Some((top, bottom)) = fill_alpha {
+    if let Some((top, bottom)) = fill_alpha
+        && let Some(path) = fill_path(origin, plot, &line)
+    {
         window.paint_path(
-            fill_path(origin, plot, &line),
+            path,
             linear_gradient(
                 180.,
                 linear_color_stop(color.opacity(top), 0.),
@@ -695,18 +696,37 @@ fn trace(plot: Plot, freqs: &[f32], values: &[f32]) -> Vec<Point<f32>> {
     line
 }
 
-fn fill_path(origin: Point<Pixels>, plot: Plot, line: &[Point<f32>]) -> Path<Pixels> {
-    let at = |x: f32, y: f32| point(origin.x + px(x), origin.y + px(y));
-    let mut path = Path::new(at(line[0].x, line[0].y));
-    path.vertices.reserve(line.len() * 6);
-    for pair in line.windows(2) {
-        let (a, b) = (pair[0], pair[1]);
-        let (top_a, top_b) = (at(a.x, a.y), at(b.x, b.y));
-        let (bottom_a, bottom_b) = (at(a.x, plot.floor(a.x)), at(b.x, plot.floor(b.x)));
-        path.push_triangle((top_a, top_b, bottom_b), SOLID);
-        path.push_triangle((top_a, bottom_b, bottom_a), SOLID);
+fn fill_path(origin: Point<Pixels>, plot: Plot, line: &[Point<f32>]) -> Option<Path> {
+    let at = |p: Point<f32>| point(origin.x + px(p.x), origin.y + px(p.y));
+    let mut outline = fill_outline(plot, line);
+    let mut builder = PathBuilder::fill();
+    builder.move_to(at(outline.next()?));
+    for p in outline {
+        builder.line_to(at(p));
     }
-    path
+    builder.close();
+    builder.build().ok()
+}
+
+fn fill_outline(plot: Plot, line: &[Point<f32>]) -> impl Iterator<Item = Point<f32>> + '_ {
+    let curved = move |i: usize| {
+        line.get(i)
+            .is_some_and(|p| plot.corner_center(p.x).is_some())
+    };
+    let last = line.len().saturating_sub(1);
+    let floor = line
+        .iter()
+        .enumerate()
+        .rev()
+        .filter(move |&(i, _)| {
+            i == 0
+                || i == last
+                || curved(i)
+                || curved(i + 1)
+                || i.checked_sub(1).is_some_and(curved)
+        })
+        .map(move |(_, p)| point(p.x, plot.floor(p.x)));
+    line.iter().copied().chain(floor)
 }
 
 fn stroked_runs(plot: Plot, line: &[Point<f32>]) -> impl Iterator<Item = &[Point<f32>]> {
@@ -725,54 +745,23 @@ fn stroked_runs(plot: Plot, line: &[Point<f32>]) -> impl Iterator<Item = &[Point
     })
 }
 
-fn stroke_path(
-    origin: Point<Pixels>,
-    plot: Plot,
-    line: &[Point<f32>],
-    width: f32,
-) -> Option<Path<Pixels>> {
-    let half = width / 2.;
-    let normal = |a: Point<f32>, b: Point<f32>| {
-        let (dx, dy) = (b.x - a.x, b.y - a.y);
-        let len = dx.hypot(dy);
-        (len > 1e-3).then(|| point(-dy / len, dx / len))
-    };
+fn stroke_path(origin: Point<Pixels>, plot: Plot, line: &[Point<f32>], width: f32) -> Option<Path> {
     let at = |x: f32, y: f32| point(origin.x + px(x), origin.y + px(y));
-    let mut path: Option<Path<Pixels>> = None;
+    let mut builder = PathBuilder::default().with_style(PathStyle::Stroke(StrokeOptions {
+        line_width: width,
+        line_join: LineJoin::MiterClip,
+        miter_limit: MITER_LIMIT,
+        ..Default::default()
+    }));
+    let mut any = false;
     for run in stroked_runs(plot, line) {
-        let mut last = None;
-        for (j, &q) in run.iter().enumerate() {
-            let incoming = j.checked_sub(1).and_then(|i| normal(run[i], q));
-            let outgoing = run.get(j + 1).and_then(|&b| normal(q, b));
-            let n = match (incoming, outgoing) {
-                (Some(a), Some(b)) => {
-                    let (mx, my) = (a.x + b.x, a.y + b.y);
-                    let len = mx.hypot(my);
-                    if len < 1e-3 {
-                        b
-                    } else {
-                        let scale = len / (mx * b.x + my * b.y).max(MITER_MIN * len);
-                        point(mx / len * scale, my / len * scale)
-                    }
-                }
-                (Some(n), None) | (None, Some(n)) => n,
-                (None, None) => continue,
-            };
-            let left = at(q.x + n.x * half, q.y + n.y * half);
-            let right = at(q.x - n.x * half, q.y - n.y * half);
-            if let Some((left_0, right_0)) = last {
-                let path = path.get_or_insert_with(|| {
-                    let mut path = Path::new(left_0);
-                    path.vertices.reserve(line.len() * 6);
-                    path
-                });
-                path.push_triangle((left_0, right_0, left), SOLID);
-                path.push_triangle((right_0, right, left), SOLID);
-            }
-            last = Some((left, right));
+        builder.move_to(at(run[0].x, run[0].y));
+        for &p in &run[1..] {
+            builder.line_to(at(p.x, p.y));
         }
+        any = true;
     }
-    path
+    any.then(|| builder.build().ok()).flatten()
 }
 
 fn rect(origin: Point<Pixels>, x: f32, y: f32, w: f32, h: f32, color: Hsla, window: &mut Window) {
@@ -1036,6 +1025,7 @@ fn note(hz: f32) -> String {
 mod tests {
     use super::*;
     use crate::cover_skin::color::Oklch;
+    use rstest::rstest;
 
     #[test]
     fn labels_read_like_the_scale() {
@@ -1108,23 +1098,38 @@ mod tests {
             .collect()
     }
 
-    fn area(path: &Path<Pixels>) -> f32 {
-        path.vertices
-            .chunks(3)
-            .map(|t| {
-                let [a, b, c] = [0, 1, 2].map(|i| t[i].xy_position.map(f32::from));
-                ((b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y)).abs() / 2.
-            })
-            .sum()
-    }
-
-    #[test]
-    fn fill_covers_the_area_under_the_curve_once() {
-        let p = plot(SpectrumStyle::Zones, 600., 150.);
-        let line = trace(p, &axis(300), &[-48.; 300]);
+    #[rstest]
+    #[case::flat_floor(SpectrumStyle::Zones, 600., 150., -48.)]
+    #[case::rounded_corners(SpectrumStyle::Cover, 300., 90., -72.)]
+    fn fill_covers_the_area_under_the_curve_once(
+        #[case] style: SpectrumStyle,
+        #[case] width: f32,
+        #[case] height: f32,
+        #[case] db: f32,
+    ) {
+        let p = plot(style, width, height);
+        let line = trace(p, &axis(300), &[db; 300]);
         assert!(line.windows(2).all(|w| w[1].x >= w[0].x));
-        let expected = p.width * (p.bottom() - p.y(-48.));
-        let got = area(&fill_path(point(px(0.), px(0.)), p, &line));
+        let outline: Vec<Point<f32>> = fill_outline(p, &line).collect();
+        if p.corner == 0. {
+            assert_eq!(outline.len(), line.len() + 2);
+        }
+        let got = outline
+            .iter()
+            .zip(outline.iter().cycle().skip(1))
+            .map(|(a, b)| f64::from(a.x) * f64::from(b.y) - f64::from(b.x) * f64::from(a.y))
+            .sum::<f64>()
+            .abs()
+            / 2.;
+        let (from, to, level) = (line[0].x, line[line.len() - 1].x, p.y(db));
+        let steps = 100_000;
+        let dx = f64::from(to - from) / f64::from(steps);
+        let expected: f64 = (0..steps)
+            .map(|i| {
+                let x = from + (to - from) * (i as f32 + 0.5) / steps as f32;
+                f64::from(p.floor(x) - level.min(p.floor(x))) * dx
+            })
+            .sum();
         assert!(
             (got - expected).abs() < expected * 1e-3,
             "{got} vs {expected}"
@@ -1132,31 +1137,12 @@ mod tests {
     }
 
     #[test]
-    fn stroke_keeps_its_width_on_a_slope() {
-        let p = plot(SpectrumStyle::Zones, 600., 150.);
-        let levels: Vec<f32> = (0..300).map(|i| -20. - i as f32 * 0.2).collect();
-        let line = trace(p, &axis(300), &levels);
-        let path = stroke_path(point(px(0.), px(0.)), p, &line, 2.).unwrap();
-        let (a, b) = (line[0], line[line.len() - 1]);
-        let (dx, dy) = (b.x - a.x, b.y - a.y);
-        let len = dx.hypot(dy);
-        for v in &path.vertices {
-            let q = v.xy_position.map(f32::from);
-            let distance = ((q.x - a.x) * dy - (q.y - a.y) * dx).abs() / len;
-            assert!((distance - 1.).abs() < 1e-2, "{distance}");
-        }
-    }
-
-    #[test]
-    fn cover_stroke_leaves_the_corner_arcs_bare() {
+    fn cover_stroke_runs_leave_the_corner_arcs_bare() {
         let p = plot(SpectrumStyle::Cover, 300., 90.);
         let stroke = |level: f32| {
             let line = trace(p, &axis(100), &[level; 100]);
-            stroke_path(point(px(0.), px(0.)), p, &line, COVER_STROKE)
-                .unwrap()
-                .vertices
-                .iter()
-                .map(|v| v.xy_position.map(f32::from))
+            stroked_runs(p, &line)
+                .flat_map(|run| run.iter().copied())
                 .collect::<Vec<_>>()
         };
         assert!(

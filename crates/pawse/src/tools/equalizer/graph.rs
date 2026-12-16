@@ -1,5 +1,5 @@
 use equalizer::{Band, Response};
-use gpui::{Bounds, Hsla, Path, PathBuilder, Pixels, Size, Window, fill, point, px, size};
+use gpui::{Bounds, Hsla, Path, PathBuilder, Pixels, Window, fill, point, px, size};
 
 pub const HEIGHT: f32 = 240.;
 pub const LEFT: f32 = 40.;
@@ -64,7 +64,7 @@ pub struct Plot {
     pub bounds: Bounds<Pixels>,
     pub curve: Vec<f32>,
     pub revision: u64,
-    path: Option<(Size<Pixels>, u64, Path<Pixels>)>,
+    path: Option<(Bounds<Pixels>, u64, Path)>,
 }
 
 impl Plot {
@@ -101,26 +101,27 @@ impl Plot {
                 color,
             ));
         }
-        let fresh = matches!(&self.path, Some((at, revision, _)) if *at == area && *revision == self.revision);
+        let fresh = matches!(&self.path, Some((at, revision, _)) if *at == bounds && *revision == self.revision);
         if !fresh {
-            self.path = self.build(area).map(|path| (area, self.revision, path));
+            self.path = self.build(bounds).map(|path| (bounds, self.revision, path));
         }
         if let Some((_, _, path)) = &self.path {
-            let mut path = path.clone();
-            path.bounds.origin += origin;
-            for vertex in &mut path.vertices {
-                vertex.xy_position += origin;
-            }
-            window.paint_path(path, colors.curve);
+            window.paint_path(path.clone(), colors.curve);
         }
     }
 
-    fn build(&self, area: Size<Pixels>) -> Option<Path<Pixels>> {
+    fn build(&self, bounds: Bounds<Pixels>) -> Option<Path> {
         if self.curve.len() < 2 {
             return None;
         }
+        let Bounds { origin, size: area } = bounds;
         let last = (self.curve.len() - 1) as f32;
-        let at = |i: usize, y: f32| point(area.width * (i as f32 / last), area.height * y);
+        let at = |i: usize, y: f32| {
+            point(
+                origin.x + area.width * (i as f32 / last),
+                origin.y + area.height * y,
+            )
+        };
         let mut builder = PathBuilder::stroke(px(STROKE));
         builder.move_to(at(0, self.curve[0]));
         for (i, &y) in self.curve.iter().enumerate().skip(1) {

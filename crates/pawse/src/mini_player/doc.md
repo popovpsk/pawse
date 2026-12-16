@@ -27,10 +27,12 @@ window placement (`window_placement.rs`, `pawse/src/doc.md`), the last screen a 
   shortcut, the chrome's "full player") goes through `cx.defer`: an action handler runs
   inside a window update, and gpui takes that window out of its map until the update
   ends, so it could not be removed or read from there.
-- The new window opens first and the old one is removed after, in a spawned task. With
-  zero windows in between, Windows and Linux would quit or park in the tray. The task is
-  queued behind the platform's focus-change callback for the old window, so that callback
-  still finds the window (removed at once, gpui logs "window not found").
+- The new window opens first and the old one is removed after it, one foreground turn past
+  the open (`begin_window_open` / `finish_window_open` in `main.rs`, which also drop any
+  other window open until the switch finishes). With zero windows in between, Windows and
+  Linux would quit or park in the tray. The extra turn queues removal behind the platform's
+  focus-change callback for the old window, so that callback still finds the window (removed
+  at once, gpui logs "window not found").
 - Refused until onboarding is complete.
 - `MiniState::current` says which mode the user is in: set on the way into the mini player,
   cleared on the way back. Closing the mini window (its ×, the OS) is closing the last

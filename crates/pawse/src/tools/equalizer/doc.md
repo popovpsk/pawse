@@ -38,9 +38,7 @@ page (`tools/doc.md`), the bit-perfect reason (`audio_output/src/doc.md`).
   what the table shows.
 - The curve is the response at 48 kHz (the engine designs at the track's rate; only the
   top octave differs). It is recomputed on a change, not in render; the stroked path is
-  built at the origin and cached per plot size and curve revision, and each paint only
-  shifts a copy, because lyon tessellation is the costly part of a paint and the plot
-  moves on every frame of a page scroll.
+  cached per plot bounds and curve revision (`gpui::Path` is opaque and cheap to clone).
 - Band points are absolute divs over the plot canvas. A drag starts on a point's mouse
   down; moves and the release come from window-level listeners registered in the canvas
   paint, so a drag outside the plot keeps going and a release anywhere ends it. A move

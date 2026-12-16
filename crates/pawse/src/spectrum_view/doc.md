@@ -64,12 +64,14 @@ screen (`main_view.rs`, `pawse/src/doc.md`, "Main view").
 
 - The canvas paints inside `entity.update`, so it reads the analyzer in place and paints
   text with the same `cx`; nothing is cloned per frame except the shaped labels and paths.
-- Curves do not go through `PathBuilder`: lyon's fill and stroke tessellation was a third
-  of the main thread's work per frame. `trace` flattens the curve itself (quadratics
-  through the point midpoints, `FLATNESS`), the fill is a strip of trapezoids from the curve
-  down to `Plot::floor` (the axis is monotonic, so they never overlap) and the stroke is a
-  mitered ribbon (`MITER_MIN` limits the miter at sharp peaks), both pushed to `gpui::Path`
-  as solid triangles.
+- `trace` flattens the curve (quadratics through the point midpoints, `FLATNESS`) so
+  `Plot::floor` and `Plot::on_arc` can clamp and trim it at the cover's rounded corners.
+  Curves go through `PathBuilder`, and gpui bins every segment of a path into tiles on the
+  CPU at each paint, so path cost follows the segment count; the stroke is the larger part.
+  `fill_outline` closes the curve down to `Plot::floor` and walks back along the floor only
+  where it bends (the cover's corners) and at the two ends of the flat stretch.
+  `stroke_path` strokes the runs from `stroked_runs` with `LineJoin::MiterClip` at
+  `MITER_LIMIT`, so a sharp peak is cut at that length rather than beveled at the joint.
 - Accent is the theme's primary (the cover skin's accent when the dynamic theme is on);
   grid and labels use foreground and muted foreground. On the cover style the cover view
   measures the mean luma of the same bottom `COVER_FRACTION` of the thumbnail the curve

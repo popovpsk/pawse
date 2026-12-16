@@ -33,6 +33,9 @@ impl OnboardingView {
 }
 
 fn finish_onboarding(window: &mut Window, cx: &mut App) {
+    let Some(guard) = crate::begin_window_open(cx) else {
+        return;
+    };
     if let Err(e) = cx
         .global_mut::<SettingsStore>()
         .set_onboarding_complete(true)
@@ -40,8 +43,9 @@ fn finish_onboarding(window: &mut Window, cx: &mut App) {
         notify_save_error(cx, e);
         return;
     }
-    crate::open_main_window(cx, false);
-    window.remove_window();
+    let onboarding = window.window_handle();
+    let opened = crate::open_main_window(cx, false);
+    crate::finish_window_open(guard, opened, vec![onboarding], false, cx, |_| {}).detach();
 }
 
 fn section(label: SharedString, field: impl IntoElement, cx: &App) -> impl IntoElement {

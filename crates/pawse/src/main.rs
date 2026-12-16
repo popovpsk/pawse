@@ -167,16 +167,21 @@ pub(crate) fn build_window_options(cx: &mut App) -> WindowOptions {
     }
 }
 
-fn open_main_window(cx: &mut App, run_startup_tasks: bool) {
+fn open_main_window(
+    cx: &mut App,
+    run_startup_tasks: bool,
+) -> Task<anyhow::Result<WindowHandle<Root>>> {
+    if run_startup_tasks {
+        crate::remote_settings::reconcile_sources(cx);
+        crate::scrobble_bridge::apply_settings(cx);
+        restore_engine_state(cx);
+    }
     let mut options = build_window_options(cx);
     crate::window_placement::restore(&mut options, crate::window_placement::Slot::Main, cx);
-    cx.open_window(options, |window, cx| {
+    cx.open_window(options, move |window, cx| {
         let view = cx.new(|cx| MainView::new(window, cx));
         let root = cx.new(|cx| Root::new(view, window, cx));
         if run_startup_tasks {
-            crate::remote_settings::reconcile_sources(cx);
-            crate::scrobble_bridge::apply_settings(cx);
-            restore_engine_state(cx);
             window.on_next_frame(|_window, cx| {
                 let folders = cx
                     .global::<crate::settings_store::SettingsStore>()
@@ -194,16 +199,83 @@ fn open_main_window(cx: &mut App, run_startup_tasks: bool) {
         }
         root
     })
-    .expect("Failed to open window");
 }
 
-pub fn open_onboarding_window(cx: &mut App) {
+#[derive(Default)]
+struct PendingWindow(std::rc::Rc<std::cell::Cell<bool>>);
+
+impl Global for PendingWindow {}
+
+pub(crate) struct WindowOpen(std::rc::Rc<std::cell::Cell<bool>>);
+
+impl Drop for WindowOpen {
+    fn drop(&mut self) {
+        self.0.set(false);
+    }
+}
+
+pub(crate) fn begin_window_open(cx: &mut App) -> Option<WindowOpen> {
+    let pending = cx.default_global::<PendingWindow>().0.clone();
+    (!pending.replace(true)).then(|| WindowOpen(pending))
+}
+
+pub(crate) fn finish_window_open<V: 'static>(
+    guard: WindowOpen,
+    opened: Task<anyhow::Result<WindowHandle<V>>>,
+    replaced: Vec<AnyWindowHandle>,
+    quit_on_failure: bool,
+    cx: &mut App,
+    on_opened: impl FnOnce(&mut App) + 'static,
+) -> Task<()> {
+    cx.spawn(async move |cx| {
+        let result = opened.await;
+        if result.is_ok() && !replaced.is_empty() {
+            yield_once().await;
+        }
+        cx.update(|cx| {
+            drop(guard);
+            match result {
+                Ok(_) => {
+                    on_opened(cx);
+                    for handle in replaced {
+                        let _ = handle.update(cx, |_, window, _| window.remove_window());
+                    }
+                }
+                Err(err) => {
+                    log::error!("could not open a window: {err:?}");
+                    if quit_on_failure && cx.windows().is_empty() {
+                        cx.quit();
+                    }
+                }
+            }
+        });
+    })
+}
+
+async fn yield_once() {
+    let mut yielded = false;
+    std::future::poll_fn(|cx| {
+        if yielded {
+            std::task::Poll::Ready(())
+        } else {
+            yielded = true;
+            cx.waker().wake_by_ref();
+            std::task::Poll::Pending
+        }
+    })
+    .await
+}
+
+fn open_onboarding(cx: &mut App, quit_on_failure: bool) -> Task<()> {
+    let Some(guard) = begin_window_open(cx) else {
+        return Task::ready(());
+    };
     let options = build_window_options(cx);
-    cx.open_window(options, |window, cx| {
+    let opened = cx.open_window(options, move |window, cx| {
         let view = cx.new(|cx| crate::onboarding_view::OnboardingView::new(window, cx));
         cx.new(|cx| Root::new(view, window, cx))
-    })
-    .expect("Failed to open onboarding window");
+    });
+    finish_window_open(guard, opened, Vec::new(), quit_on_failure, cx, |_| {})
 }
 
 pub(crate) fn main_window(cx: &App) -> Option<AnyWindowHandle> {
@@ -218,19 +290,22 @@ pub(crate) fn active_main_window(cx: &App) -> Option<AnyWindowHandle> {
         .filter(|handle| Some(*handle) != crate::mini_player::window(cx))
 }
 
-fn open_initial_window(cx: &mut App, run_startup_tasks: bool) {
-    if cx
+fn open_initial_window(cx: &mut App, run_startup_tasks: bool) -> Task<()> {
+    if !cx
         .global::<crate::settings_store::SettingsStore>()
         .onboarding_complete()
     {
-        if !run_startup_tasks && crate::mini_player::is_current(cx) {
-            crate::mini_player::open(cx);
-        } else {
-            open_main_window(cx, run_startup_tasks);
-        }
-    } else {
-        open_onboarding_window(cx);
+        return open_onboarding(cx, run_startup_tasks);
     }
+    if !run_startup_tasks && crate::mini_player::is_current(cx) {
+        crate::mini_player::open(cx);
+        return Task::ready(());
+    }
+    let Some(guard) = begin_window_open(cx) else {
+        return Task::ready(());
+    };
+    let opened = open_main_window(cx, run_startup_tasks);
+    finish_window_open(guard, opened, Vec::new(), run_startup_tasks, cx, |_| {})
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -239,7 +314,7 @@ pub(crate) fn raise_main_window(cx: &mut App) {
     if let Some(handle) = cx.windows().into_iter().next() {
         let _ = handle.update(cx, |_, window, _| window.activate_window());
     } else {
-        open_initial_window(cx, false);
+        open_initial_window(cx, false).detach();
     }
 }
 
@@ -257,7 +332,7 @@ fn main() {
     #[cfg(target_os = "macos")]
     app.on_reopen(|cx| {
         if cx.windows().is_empty() {
-            open_initial_window(cx, false);
+            open_initial_window(cx, false).detach();
         }
     });
 
@@ -311,7 +386,10 @@ fn main() {
             })
             .detach();
             cx.activate(true);
-            crate::pipewire_alsa_gate::open(cx);
+            if let Some(guard) = begin_window_open(cx) {
+                let opened = crate::pipewire_alsa_gate::open(cx);
+                finish_window_open(guard, opened, Vec::new(), true, cx, |_| {}).detach();
+            }
             #[cfg(not(target_os = "macos"))]
             single_instance::install(cx, single_instance);
             return;
@@ -432,7 +510,7 @@ fn main() {
         #[cfg(not(target_os = "macos"))]
         crate::tray_bridge::setup(cx);
 
-        open_initial_window(cx, true);
+        let launch = open_initial_window(cx, true);
 
         #[cfg(not(target_os = "macos"))]
         single_instance::install(cx, single_instance);
@@ -443,6 +521,7 @@ fn main() {
         crate::discord_bridge::setup(cx);
 
         cx.spawn(async move |cx| {
+            launch.await;
             run_engine_events_bus(
                 cx,
                 engine_events,

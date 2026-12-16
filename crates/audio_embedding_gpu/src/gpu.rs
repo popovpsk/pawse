@@ -82,6 +82,7 @@ pub(crate) fn open(adapter: &Adapter) -> Result<Gpu, String> {
         label: Some("audio embedding"),
         required_features: wgpu::Features::empty(),
         required_limits: limits,
+        default_queue: wgpu::QueueDescriptor::default(),
         experimental_features: wgpu::ExperimentalFeatures::disabled(),
         memory_hints: wgpu::MemoryHints::Performance,
         trace: wgpu::Trace::Off,

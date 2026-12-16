@@ -8,7 +8,7 @@ publish = false
 gpui.workspace = true
 gpui-component.workspace = true
 anyhow.workspace = true
-rust-embed.workspace = true
+rust-embed = { workspace = true, features = ["include-exclude"] }
 log = { workspace = true }
 dirs = "6"
 

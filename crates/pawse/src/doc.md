@@ -106,12 +106,20 @@ Integrations:
   A named theme is applied again when the bundled themes finish registering: the
   registry may not hold it yet at the first application.
 - `open_initial_window(cx, run_startup_tasks)`: only the launch window passes `true`.
-  The startup tasks run once per process: `reconcile_sources`, then
-  `scrobble_bridge::apply_settings` (server targets need the `sources` ids reconcile
-  creates), `restore_engine_state`, and on the first frame the rescan,
-  `library_watcher::rebuild` and `sync_all`. A macOS reopen, a second-launch raise, the
-  tray's Show, the window after onboarding and the way back from the mini player pass
-  `false`; without `onboarding_complete` the first window is the onboarding one.
+  The startup tasks run once per process, in `open_main_window` before the window is
+  built: `reconcile_sources`, then `scrobble_bridge::apply_settings` (server targets need
+  the `sources` ids reconcile creates), `restore_engine_state`, and on the window's first
+  frame the rescan, `library_watcher::rebuild` and `sync_all`. A macOS reopen, a
+  second-launch raise, the tray's Show, the window after onboarding and the way back from
+  the mini player pass `false`; without `onboarding_complete` the first window is the
+  onboarding one.
+- `open_window` is async: its task builds the window on a later foreground turn.
+  `begin_window_open` hands out the one `WindowOpen` guard; an open asked for while another
+  is pending is dropped, so a double toggle or the tray's Show during a mini-player switch
+  cannot make two windows. `finish_window_open` returns the task that awaits the open,
+  removes the windows it replaces (`mini_player/doc.md`, "Switching windows") and releases
+  the guard by dropping it, so no exit path leaves it held. A failed open is logged; at launch, with nothing
+  else open, the app quits instead of running windowless.
 - `build_window_options` caps an unfocused window at 60 fps (`inactive_frame_interval`)
   instead of gpui's default ~30, which stutters the lyrics autoscroll; 60 rather than
   uncapped is the owner's call. gpui throttles only frames requested with `on_next_frame`
@@ -127,8 +135,9 @@ Integrations:
   down, saves the playback state with `save_playback_blocking` (synchronous; it also
   detaches the background writer so nothing races it), shuts the services down and
   flushes the log. Only the scrobble commit is awaited.
-- `run_engine_events_bus` is spawned last, after every subscriber exists; earlier engine
-  events wait in its channel. `Services` exist only after the Linux gate, which returns
+- `run_engine_events_bus` is spawned last and starts only once the launch window's open has
+  finished (the task `open_initial_window` returns), so that window's subscribers exist
+  before the first event; earlier engine events wait in its channel. `Services` exist only after the Linux gate, which returns
   early after opening its window and installing the single-instance listener.
 
 ## Window placement (`window_placement.rs`)

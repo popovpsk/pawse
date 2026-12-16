@@ -1,7 +1,7 @@
 use gpui::{
     App, AppContext, ClipboardItem, Context, FontWeight, InteractiveElement, IntoElement,
-    ParentElement, Render, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Window,
-    div, px,
+    ParentElement, Render, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Task,
+    Window, WindowHandle, div, px,
 };
 use gpui_component::{
     ActiveTheme, Sizable,
@@ -34,13 +34,12 @@ pub fn should_block_startup() -> bool {
     audio_output::pipewire_alsa_missing() && !std::path::Path::new("/.flatpak-info").exists()
 }
 
-pub fn open(cx: &mut App) {
+pub fn open(cx: &mut App) -> Task<anyhow::Result<WindowHandle<gpui_component::Root>>> {
     let options = crate::build_window_options(cx);
     cx.open_window(options, |window, cx| {
         let view = cx.new(|cx| PipewireAlsaGate::new(window, cx));
         cx.new(|cx| gpui_component::Root::new(view, window, cx))
     })
-    .expect("Failed to open PipeWire ALSA gate window");
 }
 
 pub struct PipewireAlsaGate {

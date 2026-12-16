@@ -570,7 +570,12 @@ impl Engine {
         if !resampled || done < until {
             self.encode(&mut encoder, &state.bind_group, !resampled, done..until);
         }
-        let index = queue.submit([encoder.finish()]);
+        let Some(index) = queue.submit([encoder.finish()]) else {
+            return Err(self
+                .gpu
+                .fault()
+                .unwrap_or_else(|| "the GPU refused the submission".to_string()));
+        };
         drop(state);
         let (tx, mapped) = mpsc::channel();
         for buffer in &readback {

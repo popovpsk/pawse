@@ -37,8 +37,9 @@ the model download (`audio_embedding/src/doc.md`); when a `Device` is opened, re
 
 ## Adapters
 
-- `wgpu` is the version GPUI pulls (`gpui-pre-wgpu`; one copy in `Cargo.lock`), with `metal`,
-  `dx12`, `vulkan`, no GL. On macOS only this crate uses it.
+- `wgpu` is the version GPUI's Linux renderer pulls (`gpui_renderer_wgpu`; one copy in
+  `Cargo.lock`), with `metal`, `dx12`, `vulkan`, no GL. On macOS and Windows GPUI draws with
+  Metal and D3D11, so only this crate uses it there.
 - Adapters of `DeviceType::Cpu` (WARP, llvmpipe, lavapipe) are never used. The rest are tried
   discrete first (within a kind Metal, DX12, Vulkan); `open` takes the first whose kernels build
   (inside a validation error scope) and whose probe agrees, and logs the others. None → `Failed`
@@ -50,7 +51,8 @@ the model download (`audio_embedding/src/doc.md`); when a `Device` is opened, re
   (`DEPTHWISE_TILE` + taps + partial) must stay under downlevel's 16352 bytes; the PCM buffer is
   capped just under the default 128 MiB storage binding (`PCM_CAP`).
 - `on_uncaptured_error` and the device-lost callback record a fault; every later submit or wait
-  returns it and never panics (wgpu's default handler would).
+  returns it and never panics (wgpu's default handler would). A submission wgpu refuses
+  (`Queue::submit` gives no index) fails at once, with the fault when one was recorded.
 - DX12 shaders compile with FXC unless wgpu finds a `dxcompiler.dll` (its `Auto` default); none
   is shipped. Windows and Linux are covered only by CI builds and manual runs; the probe catches a
   backend that builds but computes wrong.

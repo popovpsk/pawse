@@ -103,6 +103,9 @@ fn to_mini(cx: &mut App) {
     if window(cx).is_some() || !cx.global::<SettingsStore>().onboarding_complete() {
         return;
     }
+    let Some(guard) = crate::begin_window_open(cx) else {
+        return;
+    };
     let others = cx.windows();
     let display = others.first().and_then(|handle| {
         handle
@@ -127,39 +130,27 @@ fn to_mini(cx: &mut App) {
     }
     window_placement::restore(&mut options, Slot::Mini, cx);
     let opened = cx.open_window(options, |window, cx| {
+        let state = cx.default_global::<MiniState>();
+        state.window = Some(window.window_handle());
+        state.current = true;
         let view = cx.new(|cx| MiniPlayer::new(window, cx));
         cx.new(|cx| Root::new(view, window, cx))
     });
-    match opened {
-        Ok(handle) => {
-            let state = cx.default_global::<MiniState>();
-            state.window = Some(handle.into());
-            state.current = true;
-        }
-        Err(err) => {
-            log::error!("mini player: could not open the window: {err:?}");
-            return;
-        }
-    }
-    close_later(others, cx);
+    crate::finish_window_open(guard, opened, others, false, cx, |_| {}).detach();
 }
 
 fn to_main(cx: &mut App) {
     let Some(mini) = window(cx) else {
         return;
     };
-    cx.default_global::<MiniState>().current = false;
-    crate::open_main_window(cx, false);
-    close_later(vec![mini], cx);
-}
-
-fn close_later(windows: Vec<AnyWindowHandle>, cx: &mut App) {
-    cx.spawn(async move |cx| {
-        cx.update(|cx| {
-            for handle in windows {
-                let _ = handle.update(cx, |_, window, _| window.remove_window());
-            }
-        });
+    let Some(guard) = crate::begin_window_open(cx) else {
+        return;
+    };
+    let opened = crate::open_main_window(cx, false);
+    crate::finish_window_open(guard, opened, vec![mini], false, cx, |cx| {
+        let state = cx.default_global::<MiniState>();
+        state.current = false;
+        state.window = None;
     })
     .detach();
 }
