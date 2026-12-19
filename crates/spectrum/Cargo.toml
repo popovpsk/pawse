@@ -8,7 +8,7 @@ publish = false
 realfft = "3.5"
 
 [dev-dependencies]
-rstest = "0.26"
+rstest = "0.29"
 
 [lints]
 workspace = true

@@ -12,7 +12,7 @@ serde = { version = "1", features = ["derive"] }
 thiserror = "2.0"
 
 [dev-dependencies]
-rstest = "0.26"
+rstest = "0.29"
 
 [lints]
 workspace = true

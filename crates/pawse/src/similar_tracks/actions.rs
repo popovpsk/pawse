@@ -3,7 +3,7 @@ use std::rc::Rc;
 use gpui::{App, AppContext};
 use gpui_component::{WindowExt, notification::Notification};
 use music_library::Track;
-use rand::Rng;
+use rand::RngExt;
 use ui_resources::i18n::similar_strings;
 
 use super::mix::GAP;

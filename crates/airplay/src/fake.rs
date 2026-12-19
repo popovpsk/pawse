@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use chacha20poly1305::aead::{AeadInPlace, KeyInit};
+use chacha20poly1305::aead::{AeadInOut, KeyInit};
 use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce, Tag};
 use plist::{Dictionary, Value};
 
@@ -534,7 +534,7 @@ fn receive_audio(
     stop: Arc<AtomicBool>,
 ) {
     socket.set_read_timeout(Some(POLL)).unwrap();
-    let cipher = ChaCha20Poly1305::new(Key::from_slice(&key));
+    let cipher = ChaCha20Poly1305::new(&Key::from(key));
     let mut buffer = [0u8; 4096];
     while !stop.load(Ordering::Acquire) {
         let Ok(len) = socket.recv(&mut buffer) else {
@@ -545,13 +545,17 @@ fn receive_audio(
         nonce[4..].copy_from_slice(&packet[len - 8..]);
         let tag_at = len - 8 - TAG_LEN;
         let mut payload = packet[12..tag_at].to_vec();
-        let opened = cipher.decrypt_in_place_detached(
-            Nonce::from_slice(&nonce),
-            &packet[4..12],
-            &mut payload,
-            Tag::from_slice(&packet[tag_at..len - 8]),
-        );
-        if opened.is_ok() {
+        let opened = <&Tag>::try_from(&packet[tag_at..len - 8]).is_ok_and(|tag| {
+            cipher
+                .decrypt_inout_detached(
+                    &Nonce::from(nonce),
+                    &packet[4..12],
+                    payload.as_mut_slice().into(),
+                    tag,
+                )
+                .is_ok()
+        });
+        if opened {
             let seq = u16::from_be_bytes([packet[2], packet[3]]);
             lock(&heard).payloads.push((seq, payload));
         }

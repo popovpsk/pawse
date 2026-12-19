@@ -1,4 +1,4 @@
-use std::sync::{Mutex, Once, PoisonError};
+use std::sync::{Arc, Mutex, Once, PoisonError};
 
 use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
@@ -64,13 +64,13 @@ fn install_handlers() {
                 emit(TrayEvent::Show);
             }
         }));
-        MenuEvent::set_event_handler(Some(|event: MenuEvent| {
+        MenuEvent::set_event_handler(Some(Arc::new(|event: MenuEvent| {
             if event.id == SHOW_ID {
                 emit(TrayEvent::Show);
             } else if event.id == QUIT_ID {
                 emit(TrayEvent::Quit);
             }
-        }));
+        })));
     });
 }
 

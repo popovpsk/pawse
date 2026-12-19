@@ -57,7 +57,7 @@ pub(crate) fn seal(key: &Key, plain: &[u8]) -> Result<String, Error> {
     let nonce = random_bytes::<NONCE_LEN>()?;
     let sealed = key
         .cipher
-        .encrypt(Nonce::from_slice(&nonce), plain)
+        .encrypt(&Nonce::from(nonce), plain)
         .map_err(|_| Error::Cipher)?;
     let mut blob = Vec::with_capacity(NONCE_LEN + sealed.len());
     blob.extend_from_slice(&nonce);
@@ -76,8 +76,9 @@ pub(crate) fn open<'k>(keys: &'k [Key], text: &str) -> Option<(Vec<u8>, &'k Key)
         return None;
     }
     let (nonce, sealed) = blob.split_at(NONCE_LEN);
+    let nonce = <&Nonce>::try_from(nonce).ok()?;
     keys.iter().filter(|key| key.id == id).find_map(|key| {
-        let plain = key.cipher.decrypt(Nonce::from_slice(nonce), sealed).ok()?;
+        let plain = key.cipher.decrypt(nonce, sealed).ok()?;
         Some((plain, key))
     })
 }

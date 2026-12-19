@@ -21,10 +21,10 @@ Not here: when to check, which asset, toasts (`../doc.md`); the feature-off stan
   re-downloads from scratch (also how a bad resume heals). Enforced only when the API gave a
   `sha256:` digest, otherwise it warns and proceeds. It covers bytes altered in transit or on
   the CDN; it is not a substitute for signing.
-- ureq's timeouts are not independent: `RecvBody` is checked against `RecvResponse` too, so
-  `recv_response` (15 min) caps the whole transfer and `recv_body` (60 s) is the stall
-  detector, re-armed on every read. Do not shorten `recv_response` as if it were a headers
-  timeout: it fails slow downloads of a healthy file.
+- ureq's phase timeouts are totals, not re-armed: `recv_response` (60 s) covers the headers
+  and `recv_body` (15 min) caps the whole transfer. The stall detector is `timeout_per_read`
+  (60 s), the only one restarted on every read. Do not shorten `recv_body` as if it were a
+  stall timeout: it fails slow downloads of a healthy file.
 
 ## macOS
 

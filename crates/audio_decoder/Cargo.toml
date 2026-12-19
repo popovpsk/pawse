@@ -14,7 +14,7 @@ dsd = { path = "../dsd" }
 wavpack = { path = "../wavpack" }
 
 [dev-dependencies]
-rstest = "0.26"
+rstest = "0.29"
 
 [lib]
 path = "src/decoder.rs"

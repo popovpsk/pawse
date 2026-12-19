@@ -10,14 +10,14 @@ realfft = { version = "3.5", optional = true }
 thiserror = "2.0"
 log = { workspace = true }
 ureq = "3"
-sha2 = "0.10"
+sha2 = "0.11"
 
 [features]
 test-support = ["dep:realfft"]
 
 [dev-dependencies]
 realfft = "3.5"
-rstest = "0.26"
+rstest = "0.29"
 audio_decoder = { path = "../audio_decoder" }
 
 [lints]

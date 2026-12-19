@@ -289,6 +289,9 @@ prompt.
   known renderer counts as hearing from it, from an unknown renderer it is described and
   added; `byebye` only puts the receiver up for a check; the socket is reopened on `refresh`),
   `cast-check` (legacy unicast mDNS every 60 s and on `refresh`, and the checks below).
+- `mdns-sd` reports a fullname with `\.` and `\\` escapes in the instance label; `handle`
+  drops them (`unescaped`) so the name is the one `unicast_mdns` builds for the same service
+  and the one shown for an AirPlay device.
 - **Known hosts** (IPv4 of listed receivers, of renderers that announced themselves, of mDNS
   answers; never our own, loopback or link-local; at most 64; forgotten after 30 minutes) get
   the unicast M-SEARCH and unicast mDNS queries. Not every NOTIFY sender: on a large network a

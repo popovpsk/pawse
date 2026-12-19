@@ -38,9 +38,18 @@ pub fn discard_if_corrupt(dir: &Path) -> Result<bool, EmbedError> {
 
 fn discard_if_corrupt_spec(dir: &Path, spec: &ModelSpec) -> Result<bool, EmbedError> {
     let path = dir.join(spec.file_name);
+    let mut file = File::open(&path)?;
     let mut hasher = Sha256::new();
-    io::copy(&mut File::open(&path)?, &mut hasher)?;
-    if format!("{:x}", hasher.finalize()).eq_ignore_ascii_case(spec.sha256) {
+    let mut buf = vec![0u8; 64 * 1024];
+    loop {
+        match file.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => hasher.update(&buf[..n]),
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e.into()),
+        }
+    }
+    if hex(&hasher.finalize()).eq_ignore_ascii_case(spec.sha256) {
         return Ok(false);
     }
     std::fs::remove_file(&path)?;
@@ -120,7 +129,11 @@ fn download(
         hasher.update(&buf[..n]);
     }
     file.sync_all()?;
-    Ok(format!("{:x}", hasher.finalize()))
+    Ok(hex(&hasher.finalize()))
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 #[cfg(test)]
@@ -180,7 +193,7 @@ mod tests {
     }
 
     fn sha_of(body: &[u8]) -> String {
-        format!("{:x}", Sha256::digest(body))
+        hex(&Sha256::digest(body))
     }
 
     #[test]

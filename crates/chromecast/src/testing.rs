@@ -112,15 +112,17 @@ impl FakeChromecast {
         let stopped = Arc::new(AtomicBool::new(false));
         let drop_connections = Arc::new(AtomicBool::new(false));
         let config = Arc::new(
-            ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-                .with_safe_default_protocol_versions()
-                .expect("protocol versions")
-                .with_no_client_auth()
-                .with_single_cert(
-                    vec![CertificateDer::from_pem_slice(CERT).expect("fake cert")],
-                    PrivateKeyDer::from_pem_slice(KEY).expect("fake key"),
-                )
-                .expect("fake tls config"),
+            ServerConfig::builder_with_provider(Arc::new(
+                rustls::crypto::aws_lc_rs::default_provider(),
+            ))
+            .with_safe_default_protocol_versions()
+            .expect("protocol versions")
+            .with_no_client_auth()
+            .with_single_cert(
+                vec![CertificateDer::from_pem_slice(CERT).expect("fake cert")],
+                PrivateKeyDer::from_pem_slice(KEY).expect("fake key"),
+            )
+            .expect("fake tls config"),
         );
         let accepting = (state.clone(), stopped.clone(), drop_connections.clone());
         std::thread::spawn(move || {

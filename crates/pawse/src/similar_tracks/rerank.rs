@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use rand::Rng;
+use rand::{Rng, RngExt};
 use serde::{Deserialize, Serialize};
 
 pub const MIN_DURATION_MS: i64 = 60_000;

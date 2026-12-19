@@ -10,7 +10,7 @@ chardetng = "1.0"
 icu_normalizer = { version = "2.2", default-features = false, features = ["compiled_data"] }
 
 [dev-dependencies]
-rstest = "0.26"
+rstest = "0.29"
 
 [lib]
 path = "src/lib.rs"

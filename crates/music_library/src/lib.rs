@@ -98,7 +98,7 @@ mod tests {
             &format!(
                 "{V8_CATALOG}
                 INSERT INTO lyrics (track_id, source, text, not_found, updated_at)
-                    VALUES (10, 'web', x'00', 0, 1);"
+                    VALUES (10, 'web', x'789c4b2bcacf55284f4d02000e220313', 0, 1);"
             ),
         );
         let lib = SqliteLibrary::open_at(&path).unwrap();

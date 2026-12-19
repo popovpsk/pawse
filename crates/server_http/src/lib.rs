@@ -52,6 +52,7 @@ fn agent_with(tls: TlsConfig) -> ureq::Agent {
             .timeout_connect(Some(CONNECT_TIMEOUT))
             .timeout_recv_response(Some(RESPONSE_TIMEOUT))
             .timeout_recv_body(Some(BODY_TIMEOUT))
+            .timeout_per_read(Some(RESPONSE_TIMEOUT))
             .http_status_as_error(false)
             .max_idle_connections_per_host(IDLE_PER_HOST)
             .tls_config(tls)
@@ -73,7 +74,8 @@ pub fn with_range(
     let config = request
         .header("Range", range)
         .config()
-        .timeout_recv_response(Some(RANGE_TIMEOUT));
+        .timeout_recv_response(Some(RANGE_TIMEOUT))
+        .timeout_per_read(Some(RANGE_TIMEOUT));
     if range.ends_with('-') {
         config.build()
     } else {

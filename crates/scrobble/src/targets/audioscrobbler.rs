@@ -276,7 +276,7 @@ impl AudioscrobblerClient {
             hasher.update(v.as_bytes());
         }
         hasher.update(self.profile.api_secret.as_bytes());
-        format!("{:x}", hasher.finalize())
+        hex(&hasher.finalize())
     }
 
     fn session(&self) -> Result<&str, SubmitError> {
@@ -530,6 +530,10 @@ fn close_gracefully(stream: &mut TcpStream) {
     }
 }
 
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
 fn percent_encode(value: &str) -> String {
     utf8_percent_encode(value, NON_ALPHANUMERIC).to_string()
 }
@@ -677,10 +681,9 @@ mod tests {
         params.insert("method".to_string(), "auth.getToken".to_string());
         params.insert("api_key".to_string(), "thekey".to_string());
 
-        let expected = format!(
-            "{:x}",
-            Md5::digest("api_keythekeymethodauth.getTokenthesecret".as_bytes())
-        );
+        let expected = hex(&Md5::digest(
+            "api_keythekeymethodauth.getTokenthesecret".as_bytes(),
+        ));
         assert_eq!(client().sign(&params), expected);
     }
 

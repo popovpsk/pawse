@@ -49,9 +49,9 @@ the labels and icon images (`crates/pawse/src/doc.md`, "Tray").
 
 - `new` and drop on the UI thread: `tray-icon` creates a hidden window there and needs that
   thread's message loop (gpui's `GetMessageW` loop serves every window of the thread).
-- The icon is resource 1 of the executable (the app icon `winresource` embeds), so Windows
-  picks the size for the DPI; the first `IconImage` is the fallback.
-- `tray-icon` and `muda` keep their event handlers in `OnceLock`s: they can be set once
-  per process. `install_handlers` sets them once and they forward to `SINK`, which every
-  `new` replaces. `&` in labels is a mnemonic marker and is doubled.
+- The icon is resource 1 of the executable (the app icon `winresource` embeds), loaded by
+  `tray-icon` at the system's small-icon size; the first `IconImage` is the fallback.
+- `tray-icon` keeps its event handler in a `OnceLock`: it can be set once per process
+  (`muda`'s can be replaced). `install_handlers` sets both once and they forward to `SINK`,
+  which every `new` replaces. `&` in labels is a mnemonic marker and is doubled.
 - `window_handle` is the hidden window: SMTC binds to it while the main window is closed.

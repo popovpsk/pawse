@@ -745,6 +745,21 @@ fn browse(inner: Arc<Inner>, rebrowses: flume::Receiver<()>) {
     }
 }
 
+fn unescaped(fullname: &str) -> String {
+    let mut plain = String::with_capacity(fullname.len());
+    let mut chars = fullname.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match chars.peek() {
+            Some(&next @ ('.' | '\\')) if ch == '\\' => {
+                chars.next();
+                plain.push(next);
+            }
+            _ => plain.push(ch),
+        }
+    }
+    plain
+}
+
 fn instance_name<'a>(fullname: &'a str, service_type: &str) -> &'a str {
     fullname
         .strip_suffix(service_type)
@@ -808,26 +823,18 @@ fn handle(inner: &Inner, lookups: &mut Lookups, event: ServiceEvent) {
                 })
                 .collect();
             let txt = |key: &str| properties.get(key).map(String::as_str);
-            match receiver_of(
-                &service.ty_domain,
-                &service.fullname,
-                addresses,
-                service.port,
-                txt,
-            ) {
+            let fullname = unescaped(&service.fullname);
+            match receiver_of(&service.ty_domain, &fullname, addresses, service.port, txt) {
                 Some(receiver) if receiver.has_ipv4() => {
-                    inner.upsert(receiver, Some(service.fullname.clone()));
+                    inner.upsert(receiver, Some(fullname));
                 }
-                Some(receiver) => lookups.find_ipv4(
-                    receiver,
-                    service.host.clone(),
-                    service.port,
-                    service.fullname.clone(),
-                ),
+                Some(receiver) => {
+                    lookups.find_ipv4(receiver, service.host.clone(), service.port, fullname)
+                }
                 None => {}
             }
         }
-        ServiceEvent::ServiceRemoved(_, fullname) => inner.doubt_service(&fullname),
+        ServiceEvent::ServiceRemoved(_, fullname) => inner.doubt_service(&unescaped(&fullname)),
         _ => {}
     }
 }
@@ -857,6 +864,15 @@ mod tests {
             model: None,
             location: "http://192.168.3.6:49152/description.xml".into(),
         })
+    }
+
+    #[rstest::rstest]
+    #[case::plain("Pi AirPlay._raop._tcp.local.", "Pi AirPlay._raop._tcp.local.")]
+    #[case::dots(r"Dr\. Who 2\.0._raop._tcp.local.", "Dr. Who 2.0._raop._tcp.local.")]
+    #[case::backslash(r"a\\b._airplay._tcp.local.", r"a\b._airplay._tcp.local.")]
+    #[case::other_escape(r"a\032b._airplay._tcp.local.", r"a\032b._airplay._tcp.local.")]
+    fn a_fullname_from_mdns_sd_loses_its_escapes(#[case] escaped: &str, #[case] plain: &str) {
+        assert_eq!(unescaped(escaped), plain);
     }
 
     fn names(inner: &Inner) -> Vec<String> {

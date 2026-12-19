@@ -5139,8 +5139,13 @@ fn compute_sha256(data: &[u8]) -> String {
 /// exact same hash the DB stores.
 pub fn sha256_hex(data: &[u8]) -> String {
     use sha2::Digest;
+    use std::fmt::Write;
     let hash = sha2::Sha256::digest(data);
-    format!("{:x}", hash)
+    let mut hex = String::with_capacity(hash.len() * 2);
+    for byte in hash {
+        let _ = write!(hex, "{byte:02x}");
+    }
+    hex
 }
 
 #[cfg(test)]

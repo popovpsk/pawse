@@ -1,7 +1,6 @@
 use aes::Aes128;
-use cbc::cipher::generic_array::GenericArray;
-use cbc::cipher::{BlockEncryptMut, KeyIvInit};
-use chacha20poly1305::aead::{AeadInPlace, KeyInit};
+use cbc::cipher::{BlockModeEncrypt, KeyIvInit};
+use chacha20poly1305::aead::{AeadInOut, KeyInit};
 use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce, Tag};
 use hkdf::Hkdf;
 use sha2::Sha512;
@@ -33,7 +32,7 @@ pub(crate) struct FrameCipher {
 impl FrameCipher {
     pub fn new(key: &[u8; 32]) -> Self {
         Self {
-            cipher: ChaCha20Poly1305::new(Key::from_slice(key)),
+            cipher: ChaCha20Poly1305::new(&Key::from(*key)),
             counter: 0,
         }
     }
@@ -45,10 +44,10 @@ impl FrameCipher {
             let mut sealed = chunk.to_vec();
             let tag = self
                 .cipher
-                .encrypt_in_place_detached(
-                    Nonce::from_slice(&counter_nonce(self.counter)),
+                .encrypt_inout_detached(
+                    &Nonce::from(counter_nonce(self.counter)),
                     &length,
-                    &mut sealed,
+                    sealed.as_mut_slice().into(),
                 )
                 .expect("a frame of at most 1024 bytes always encrypts");
             self.counter += 1;
@@ -62,13 +61,14 @@ impl FrameCipher {
     pub fn open(&mut self, length: [u8; 2], sealed: &[u8]) -> Option<Vec<u8>> {
         let split = sealed.len().checked_sub(TAG_LEN)?;
         let (body, tag) = sealed.split_at(split);
+        let tag = <&Tag>::try_from(tag).ok()?;
         let mut plain = body.to_vec();
         self.cipher
-            .decrypt_in_place_detached(
-                Nonce::from_slice(&counter_nonce(self.counter)),
+            .decrypt_inout_detached(
+                &Nonce::from(counter_nonce(self.counter)),
                 &length,
-                &mut plain,
-                Tag::from_slice(tag),
+                plain.as_mut_slice().into(),
+                tag,
             )
             .ok()?;
         self.counter += 1;
@@ -83,7 +83,7 @@ pub(crate) enum AudioCipher {
 
 impl AudioCipher {
     pub fn new(key: &[u8; 32]) -> Self {
-        Self::ChaCha(ChaCha20Poly1305::new(Key::from_slice(key)))
+        Self::ChaCha(ChaCha20Poly1305::new(&Key::from(*key)))
     }
 
     pub fn aes_cbc(key: [u8; 16], iv: [u8; 16]) -> Self {
@@ -99,22 +99,19 @@ impl AudioCipher {
                 let mut nonce = [0u8; 12];
                 nonce[4..6].copy_from_slice(&seq.to_le_bytes());
                 let tag = cipher
-                    .encrypt_in_place_detached(
-                        Nonce::from_slice(&nonce),
+                    .encrypt_inout_detached(
+                        &Nonce::from(nonce),
                         &header[4..],
-                        &mut packet[12..],
+                        (&mut packet[12..]).into(),
                     )
                     .expect("an audio packet always encrypts");
                 packet.extend_from_slice(&tag);
                 packet.extend_from_slice(&nonce[4..]);
             }
             Self::AesCbc { key, iv } => {
-                let mut encryptor = cbc::Encryptor::<Aes128>::new(
-                    GenericArray::from_slice(key),
-                    GenericArray::from_slice(iv),
-                );
+                let mut encryptor = cbc::Encryptor::<Aes128>::new(key.into(), iv.into());
                 for block in packet[12..].as_chunks_mut::<AES_BLOCK>().0 {
-                    encryptor.encrypt_block_mut(GenericArray::from_mut_slice(block));
+                    encryptor.encrypt_block(block.into());
                 }
             }
         }

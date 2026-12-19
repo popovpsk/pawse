@@ -43,9 +43,9 @@ loudness = { path = "../loudness" }
 autoeq = { path = "../autoeq" }
 diagnostics = { workspace = true }
 log = { workspace = true }
-rfd = "0.17"
+rfd = "0.18"
 flume = "0.12.0"
-notify = "8"
+notify = "9"
 rlimit = "0.11"
 anyhow.workspace = true
 serde = { version = "1", features = ["derive"] }
@@ -67,7 +67,7 @@ discord = { path = "../discord" }
 updater = { path = "../updater", default-features = false }
 sys-locale = "0.3"
 nucleo-matcher = "0.3"
-rand = "0.9"
+rand = "0.10"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 jiff = { version = "1.0", default-features = false }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "bmp", "webp"] }
@@ -148,6 +148,6 @@ installer-mode = "currentUser"
 workspace = true
 
 [dev-dependencies]
-rstest = "0.26"
+rstest = "0.29"
 tempfile = "3"
 torrent = { path = "../torrent", features = ["test-support"] }

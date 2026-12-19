@@ -13,7 +13,7 @@ log = { workspace = true }
 
 [dev-dependencies]
 audio_decoder = { path = "../audio_decoder" }
-rstest = "0.26"
+rstest = "0.29"
 
 [lints]
 workspace = true

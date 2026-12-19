@@ -80,8 +80,9 @@ pub(crate) fn download_file(
     let agent = ureq::Agent::new_with_config(
         ureq::Agent::config_builder()
             .timeout_connect(Some(DOWNLOAD_CONNECT_TIMEOUT))
-            .timeout_recv_response(Some(DOWNLOAD_TOTAL_TIMEOUT))
-            .timeout_recv_body(Some(DOWNLOAD_STALL_TIMEOUT))
+            .timeout_recv_response(Some(DOWNLOAD_STALL_TIMEOUT))
+            .timeout_recv_body(Some(DOWNLOAD_TOTAL_TIMEOUT))
+            .timeout_per_read(Some(DOWNLOAD_STALL_TIMEOUT))
             .build(),
     );
 
@@ -181,7 +182,11 @@ fn verify_digest(hasher: sha2::Sha256, expected_digest: Option<&str>) -> Result<
         );
         return Ok(());
     };
-    let actual = format!("{:x}", hasher.finalize());
+    let actual: String = hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
     anyhow::ensure!(
         actual.eq_ignore_ascii_case(expected),
         "downloaded file failed SHA-256 verification (expected {expected}, got {actual})"

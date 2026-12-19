@@ -34,7 +34,7 @@ Not here: what to load, the media server, polling and end-of-track logic, mDNS b
 
 - **TLS without verification.** Cast devices present self-signed certificates;
   `AnyCertificate` accepts any certificate but still checks the handshake signatures with
-  ring's algorithms. The server name is the IP.
+  aws-lc-rs's algorithms. The server name is the IP.
 - **One thread per connection.** The socket has a 20 ms read timeout; the thread writes
   queued messages, sends a heartbeat PING every 5 s, answers the device's PINGs, reads
   frames and routes them: a reply goes to the caller waiting on its `requestId`, and every

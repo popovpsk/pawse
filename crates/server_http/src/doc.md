@@ -31,9 +31,12 @@ Not here: each client's protocol and error type (`subsonic/src/doc.md`,
 - Agents are built with `http_status_as_error(false)`: a non-2xx reply is a `Response`, not
   an `Err`, and the client must classify it.
 - `range_header(start, end)` takes an exclusive `end` and writes the inclusive HTTP form.
-- `with_range` sets a 15 s response timeout, and for a bounded range a 30 s body timeout, so
-  a stalled connection becomes a retry quickly. An open-ended range keeps the agent's body
-  timeout.
+- ureq's response and body timeouts are totals for the phase (headers; the whole body). Only
+  `timeout_per_read` restarts on each read, so it is the stall detector: 60 s on the agent,
+  15 s under `with_range`.
+- `with_range` sets a 15 s response timeout and the 15 s between reads, and for a bounded
+  range a 30 s cap on the body, so a stalled connection becomes a retry quickly. An
+  open-ended range keeps the agent's body cap.
 - `range_body`: a `206` needs a parseable `Content-Range` (else an error); any other reply
   means the server ignored the range and sends the whole file (`ranged: false`, `offset` 0,
   total from `Content-Length`). The caller classifies the status first.

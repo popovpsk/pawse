@@ -19,7 +19,7 @@ objc2-core-foundation = "0.3.2"
 block2 = "0.6.2"
 
 [target.'cfg(target_os = "windows")'.dependencies]
-souvlaki = "0.8"
+souvlaki = "0.9"
 log = { workspace = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
@@ -29,7 +29,7 @@ async-io = "2.6"
 log = { workspace = true }
 
 [dev-dependencies]
-rstest = "0.26"
+rstest = "0.29"
 
 [lints.rust]
 unsafe_code = "allow"
