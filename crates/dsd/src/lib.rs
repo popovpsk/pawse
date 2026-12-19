@@ -6,5 +6,5 @@ mod source;
 mod tags;
 
 pub use error::DsdError;
-pub use source::{DsdKind, DsdParams, DsdSource, sniff};
+pub use source::{DsdConverter, DsdKind, DsdParams, DsdSource, sniff};
 pub use tags::{DsdTags, read_tags};

@@ -30,6 +30,7 @@ FIXTURES = \
 	$(FIXTURES_DIR)/text_chunks_aiff.aiff \
 	$(FIXTURES_DIR)/long_44_stereo.flac \
 	$(FIXTURES_DIR)/long_44_stereo.m4a \
+	$(FIXTURES_DIR)/long_44_stereo.wv \
 	$(FIXTURES_DIR)/long_22_mono.wav \
 	$(FIXTURES_DIR)/long_44_cut.flac \
 	$(FIXTURES_DIR)/replaygain.flac \
@@ -104,6 +105,9 @@ $(FIXTURES_DIR)/long_44_stereo.flac: | $(FIXTURES_DIR)
 
 $(FIXTURES_DIR)/long_44_stereo.m4a: | $(FIXTURES_DIR)
 	$(FFMPEG) -y -f lavfi -i "$(LONG_SIGNAL):s=44100:d=125" -sample_fmt s16p -c:a alac "$@"
+
+$(FIXTURES_DIR)/long_44_stereo.wv: | $(FIXTURES_DIR)
+	$(FFMPEG) -y -f lavfi -i "$(LONG_SIGNAL):s=44100:d=125" -sample_fmt s16p -c:a wavpack "$@"
 
 # Cut with -c copy: the frames keep their numbers, so the first one is not 0 and
 # STREAMINFO still has the whole file's length. Such a file must take the full pass.
@@ -301,6 +305,7 @@ MIRI_CRATES = \
 	-p audio_common \
 	-p cue_parser \
 	-p playlist_file \
+	-p wavpack \
 	-p audio_decoder
 
 .PHONY: test test-careful test-asan test-tsan test-miri test-leaks test-san test-full help-test

@@ -46,6 +46,8 @@ modules:
       - install -Dm644 crates/ui_resources/assets/app-icon/256x256.png
         /app/share/icons/hicolor/256x256/apps/io.github.popovpsk.pawse.png
       - install -Dm644 LICENSE /app/share/licenses/io.github.popovpsk.pawse/LICENSE
+      - install -Dm644 crates/wavpack/LICENSE-WAVPACK
+        /app/share/licenses/io.github.popovpsk.pawse/LICENSE-WAVPACK
     sources:
       - type: dir
         path: ../..

@@ -118,6 +118,7 @@ depends = [
 
 [package.metadata.packager.pacman.files]
 "../../LICENSE" = "/usr/share/licenses/pawse-bin/LICENSE"
+"../wavpack/LICENSE-WAVPACK" = "/usr/share/licenses/pawse-bin/LICENSE-WAVPACK"
 
 [package.metadata.packager.deb]
 section = "sound"

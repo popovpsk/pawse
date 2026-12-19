@@ -46,7 +46,7 @@ macOS · Windows · Linux
 
 ## Everything you'd expect
 
-- **Formats** — FLAC, ALAC, AAC, MP3, WAV, Ogg Vorbis, Opus, APE, DSD (DSF/DFF) and more; CUE sheets split into tracks; gapless playback and click-free fades.
+- **Formats** — FLAC, ALAC, AAC, MP3, WAV, Ogg Vorbis, Opus, APE, WavPack (PCM and DSD), DSD (DSF/DFF) and more; CUE sheets split into tracks; gapless playback and click-free fades.
 - **Lyrics** — time-synced, with karaoke highlighting, from your files, the web (BiniLyrics, LRCLIB, lrcmux) or your media server.
 - **Tag editor** — per track or per album.
 - **System integration** — OS media controls, media keys, keyboard shortcuts, Discord status.
@@ -109,3 +109,5 @@ Platform prerequisites and step-by-step instructions: [Building](.docs/building.
 ## License
 
 Licensed under the [MIT License](LICENSE).
+
+The WavPack decoder (`crates/wavpack`) is a port of the [WavPack](https://www.wavpack.com) library and keeps its BSD 3-Clause notice: [LICENSE-WAVPACK](crates/wavpack/LICENSE-WAVPACK).

@@ -24,8 +24,10 @@ use symphonia::core::units::{Time, Timestamp};
 use symphonia_common::apple::audio::alac::MagicCookie;
 
 mod splice;
+mod wavpack;
 
 use splice::{Handle, Origin, Splicer};
+use wavpack::WavPackSource;
 
 const SPLICE_MARGIN: f64 = 1.25;
 
@@ -781,6 +783,7 @@ pub enum Codec {
     Opus,
     Pcm,
     Ape,
+    WavPack,
     Dsd,
     Other,
 }
@@ -790,6 +793,7 @@ pub enum Decoder {
     Symphonia(Box<SymphoniaDecoder>),
     Ape(Box<ApeSource>),
     Dsd(Box<DsdAdapter>),
+    WavPack(Box<WavPackSource>),
 }
 
 impl Decoder {
@@ -803,6 +807,7 @@ impl Decoder {
         {
             "ape" => Ok(Decoder::Ape(Box::new(ApeSource::open(path)?))),
             "dsf" | "dff" => Ok(Decoder::Dsd(Box::new(DsdAdapter::open(path)?))),
+            "wv" => Ok(Decoder::WavPack(Box::new(WavPackSource::open(path)?))),
             _ => Ok(Decoder::Symphonia(Box::new(SymphoniaDecoder::open(path)?))),
         }
     }
@@ -816,6 +821,11 @@ impl Decoder {
                 "{} files cannot be streamed",
                 extension.unwrap_or_default()
             )));
+        }
+        if extension.is_some_and(|ext| ext.eq_ignore_ascii_case("wv")) {
+            return Ok(Decoder::WavPack(Box::new(WavPackSource::open_stream(
+                stream,
+            )?)));
         }
         let shared = std::sync::Arc::new(std::sync::Mutex::new(stream));
         Ok(Decoder::Symphonia(Box::new(SymphoniaDecoder::from_source(
@@ -832,6 +842,8 @@ impl Decoder {
             Decoder::Symphonia(d) => codec_kind(d.codec_params.codec),
             Decoder::Ape(_) => Codec::Ape,
             Decoder::Dsd(_) => Codec::Dsd,
+            Decoder::WavPack(d) if d.is_dsd() => Codec::Dsd,
+            Decoder::WavPack(_) => Codec::WavPack,
         }
     }
 }
@@ -856,6 +868,7 @@ impl AudioSource for Decoder {
             Decoder::Symphonia(d) => d.params(),
             Decoder::Ape(d) => d.params(),
             Decoder::Dsd(d) => d.params(),
+            Decoder::WavPack(d) => d.params(),
         }
     }
 
@@ -864,6 +877,7 @@ impl AudioSource for Decoder {
             Decoder::Symphonia(d) => d.next_buffer(),
             Decoder::Ape(d) => d.next_buffer(),
             Decoder::Dsd(d) => d.next_buffer(),
+            Decoder::WavPack(d) => d.next_buffer(),
         }
     }
 
@@ -872,6 +886,7 @@ impl AudioSource for Decoder {
             Decoder::Symphonia(d) => d.seek(position),
             Decoder::Ape(d) => d.seek(position),
             Decoder::Dsd(d) => d.seek(position),
+            Decoder::WavPack(d) => d.seek(position),
         }
     }
 
@@ -880,13 +895,14 @@ impl AudioSource for Decoder {
             Decoder::Symphonia(d) => d.duration(),
             Decoder::Ape(d) => d.duration(),
             Decoder::Dsd(d) => d.duration(),
+            Decoder::WavPack(d) => d.duration(),
         }
     }
 
     fn exact_frames(&self) -> Option<u64> {
         match self {
             Decoder::Symphonia(d) => d.exact_frames(),
-            Decoder::Ape(_) | Decoder::Dsd(_) => None,
+            Decoder::Ape(_) | Decoder::Dsd(_) | Decoder::WavPack(_) => None,
         }
     }
 
@@ -895,20 +911,21 @@ impl AudioSource for Decoder {
             Decoder::Symphonia(d) => d.seek_frame(frame),
             Decoder::Ape(d) => d.seek_frame(frame),
             Decoder::Dsd(d) => d.seek_frame(frame),
+            Decoder::WavPack(d) => d.seek_frame(frame),
         }
     }
 
     fn seek_near(&mut self, fraction: f64, span: u64) -> Result<Option<u64>, AudioError> {
         match self {
             Decoder::Symphonia(d) => d.seek_near(fraction, span),
-            Decoder::Ape(_) | Decoder::Dsd(_) => Ok(None),
+            Decoder::Ape(_) | Decoder::Dsd(_) | Decoder::WavPack(_) => Ok(None),
         }
     }
 
     fn replay_gain(&self) -> Option<ReplayGain> {
         match self {
             Decoder::Symphonia(d) => d.replay_gain,
-            Decoder::Ape(_) | Decoder::Dsd(_) => None,
+            Decoder::Ape(_) | Decoder::Dsd(_) | Decoder::WavPack(_) => None,
         }
     }
 }
@@ -1533,6 +1550,294 @@ mod tests {
 
         let unhinted = Decoder::open_stream(memory_stream(name), None).unwrap();
         assert_eq!(unhinted.params(), from_file.params());
+    }
+
+    fn drain_pcm(decoder: &mut Decoder, at_least: usize) -> Vec<f32> {
+        let mut out = Vec::new();
+        while out.len() < at_least {
+            match decoder.next_buffer().unwrap() {
+                Some(batch) => out.extend(batch.data.to_f32()),
+                None => break,
+            }
+        }
+        out
+    }
+
+    fn wavpack_from(bytes: Vec<u8>) -> Decoder {
+        Decoder::open_stream(
+            Box::new(MemoryStream(std::io::Cursor::new(bytes))),
+            Some("wv"),
+        )
+        .unwrap()
+    }
+
+    #[rstest]
+    #[cfg_attr(miri, ignore)]
+    #[case::from_a_file(false)]
+    #[case::from_a_stream(true)]
+    fn wavpack_decodes_and_seeks_like_the_flac_of_the_same_signal(#[case] streamed: bool) {
+        let mut flac = Decoder::open(&fixture_path("long_44_stereo.flac")).unwrap();
+        let mut wavpack = match streamed {
+            true => Decoder::open_stream(memory_stream("long_44_stereo.wv"), Some("wv")).unwrap(),
+            false => Decoder::open(&fixture_path("long_44_stereo.wv")).unwrap(),
+        };
+        assert_eq!(wavpack.codec(), Codec::WavPack);
+        assert_eq!(wavpack.params(), flac.params());
+        assert_eq!(wavpack.duration(), flac.duration());
+
+        let expected = drain_pcm(&mut flac, usize::MAX);
+        assert!(drain_pcm(&mut wavpack, usize::MAX) == expected);
+        assert!(wavpack.next_buffer().unwrap().is_none());
+
+        let frames = expected.len() / 2;
+        for position in [0.5f32, 0.013, 0.9999, 0.25, 0.0, 0.7501] {
+            let landed = wavpack.seek(position).unwrap();
+            let frame = (landed.as_secs_f64() * 44_100.0).round() as usize;
+            assert_eq!(frame, (frames as f64 * f64::from(position)) as usize);
+            let got = drain_pcm(&mut wavpack, 20_000);
+            assert!(
+                got == expected[frame * 2..frame * 2 + got.len()],
+                "after a seek to {position}"
+            );
+        }
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore)]
+    fn wavpack_skips_what_is_not_a_block() {
+        let clean = std::fs::read(fixture_path("long_44_stereo.wv")).unwrap();
+        let expected = drain_pcm(&mut wavpack_from(clean.clone()), 400_000);
+
+        let mut padded = b"ID3 not a block, wvpk neither".to_vec();
+        padded.extend_from_slice(&clean);
+        let mut decoder = wavpack_from(padded);
+        assert!(drain_pcm(&mut decoder, 400_000) == expected);
+        decoder.seek(0.5).unwrap();
+        assert!(decoder.next_buffer().unwrap().is_some());
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore)]
+    fn a_damaged_wavpack_block_is_silence_and_the_rest_plays() {
+        let clean = std::fs::read(fixture_path("long_44_stereo.wv")).unwrap();
+        let expected = drain_pcm(&mut wavpack_from(clean.clone()), 400_000);
+        let first_block = u32::from_le_bytes(clean[4..8].try_into().unwrap()) as usize + 8;
+        let frames = u32::from_le_bytes(clean[20..24].try_into().unwrap()) as usize;
+
+        let mut damaged = clean;
+        damaged[first_block - 9] ^= 0x10;
+        let got = drain_pcm(&mut wavpack_from(damaged), 400_000);
+        assert_eq!(got.len(), expected.len());
+        assert!(got[..frames * 2].iter().all(|&sample| sample == 0.0));
+        assert!(got[frames * 2..] == expected[frames * 2..]);
+    }
+
+    const WAVPACK_FIRST: u32 = 0x800;
+    const WAVPACK_FINAL: u32 = 0x1000;
+    const WAVPACK_MONO: u32 = 0x4;
+
+    fn wavpack_dsd_member(
+        index: u32,
+        total: u32,
+        rate_shift: u8,
+        marks: u32,
+        frames: u32,
+        bytes: &[u8],
+    ) -> Vec<u8> {
+        let mut payload = vec![rate_shift, 0];
+        payload.extend_from_slice(bytes);
+        assert!(payload.len().is_multiple_of(2) && payload.len() / 2 < 256);
+        let crc = bytes.iter().fold(u32::MAX, |crc, &byte| {
+            crc.wrapping_mul(3).wrapping_add(u32::from(byte))
+        });
+        let flags: u32 = 0x8000_0000 | 9 << 23 | marks;
+
+        let mut block = b"wvpk".to_vec();
+        block.extend_from_slice(&(24 + 2 + payload.len() as u32).to_le_bytes());
+        block.extend_from_slice(&0x410u16.to_le_bytes());
+        block.extend_from_slice(&[0, 0]);
+        block.extend_from_slice(&total.to_le_bytes());
+        block.extend_from_slice(&index.to_le_bytes());
+        block.extend_from_slice(&frames.to_le_bytes());
+        block.extend_from_slice(&flags.to_le_bytes());
+        block.extend_from_slice(&crc.to_le_bytes());
+        block.push(0x0E);
+        block.push((payload.len() / 2) as u8);
+        block.extend_from_slice(&payload);
+        block
+    }
+
+    fn wavpack_dsd_block(index: u32, total: u32, rate_shift: u8, frames: &[[u8; 2]]) -> Vec<u8> {
+        wavpack_dsd_member(
+            index,
+            total,
+            rate_shift,
+            WAVPACK_FIRST | WAVPACK_FINAL,
+            frames.len() as u32,
+            frames.as_flattened(),
+        )
+    }
+
+    fn wavpack_dsd(rate_shift: u8, frames: &[[u8; 2]]) -> Vec<u8> {
+        frames
+            .chunks(96)
+            .enumerate()
+            .flat_map(|(n, chunk)| {
+                wavpack_dsd_block(n as u32 * 96, frames.len() as u32, rate_shift, chunk)
+            })
+            .collect()
+    }
+
+    fn dsd_frames(count: usize) -> Vec<[u8; 2]> {
+        let mut state = 0x2545_F491u32;
+        (0..count)
+            .map(|_| {
+                state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                [(state >> 24) as u8, (state >> 16) as u8]
+            })
+            .collect()
+    }
+
+    #[rstest]
+    #[case::dsd64(3, 2_822_400)]
+    #[case::dsd256(5, 11_289_600)]
+    fn wavpack_dsd_goes_through_the_dsd_converter(#[case] rate_shift: u8, #[case] dsd_rate: u32) {
+        let frames = dsd_frames(96 * 40);
+        let mut decoder = wavpack_from(wavpack_dsd(rate_shift, &frames));
+        let params = decoder.params();
+        assert_eq!(decoder.codec(), Codec::Dsd);
+        assert_eq!(params.dsd_rate, Some(dsd_rate));
+        assert_eq!(params.sample_rate, 352_800);
+        assert_eq!(params.channels, ChannelCount::Stereo);
+        assert_eq!(
+            decoder.duration(),
+            Some(Duration::from_secs_f64(
+                frames.len() as f64 * 8.0 / f64::from(dsd_rate)
+            ))
+        );
+
+        let planes: Vec<Vec<u8>> = (0..2)
+            .map(|channel| frames.iter().map(|frame| frame[channel]).collect())
+            .collect();
+        let expected = dsd::DsdConverter::new(2, dsd_rate, false).convert(&planes);
+        let mut got = Vec::new();
+        while let Some(batch) = decoder.next_buffer().unwrap() {
+            match batch.data {
+                AudioSamples::F32(data) => got.extend(data),
+                other => panic!("expected F32, got {other:?}"),
+            }
+        }
+        assert_eq!(got, expected);
+
+        let landed = decoder.seek(0.5).unwrap();
+        assert_eq!(
+            landed,
+            Duration::from_secs_f64(frames.len() as f64 * 4.0 / f64::from(dsd_rate))
+        );
+        assert!(decoder.next_buffer().unwrap().is_some());
+    }
+
+    #[test]
+    fn wavpack_channel_sets_are_interleaved_in_file_order() {
+        const SET: usize = 96;
+        const RATE: u32 = 2_822_400;
+        let pairs = dsd_frames(SET * 40);
+        let third: Vec<u8> = pairs.iter().map(|pair| pair[0] ^ pair[1]).collect();
+        let total = pairs.len() as u32;
+        let file: Vec<u8> = pairs
+            .chunks(SET)
+            .zip(third.chunks(SET))
+            .enumerate()
+            .flat_map(|(n, (pair, mono))| {
+                let index = (n * SET) as u32;
+                let frames = SET as u32;
+                let mut set =
+                    wavpack_dsd_member(index, total, 3, WAVPACK_FIRST, frames, pair.as_flattened());
+                set.extend(wavpack_dsd_member(
+                    index,
+                    total,
+                    3,
+                    WAVPACK_FINAL | WAVPACK_MONO,
+                    frames,
+                    mono,
+                ));
+                set
+            })
+            .collect();
+
+        let mut decoder = wavpack_from(file);
+        assert_eq!(decoder.params().channels, ChannelCount::Multi(3));
+        let planes = vec![
+            pairs.iter().map(|pair| pair[0]).collect::<Vec<u8>>(),
+            pairs.iter().map(|pair| pair[1]).collect(),
+            third,
+        ];
+        let expected = dsd::DsdConverter::new(3, RATE, false).convert(&planes);
+        assert_eq!(drain_pcm(&mut decoder, usize::MAX), expected);
+
+        let landed = decoder.seek(0.4).unwrap();
+        let frame = SET * 16;
+        assert_eq!(
+            landed,
+            Duration::from_secs_f64(frame as f64 * 8.0 / f64::from(RATE))
+        );
+        let settled = 32;
+        let got = drain_pcm(&mut decoder, usize::MAX);
+        assert_eq!(got.len(), expected.len() - frame * 3);
+        assert_eq!(got[settled * 3..], expected[(frame + settled) * 3..]);
+    }
+
+    struct FlakyStream {
+        inner: std::io::Cursor<Vec<u8>>,
+        broken: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    }
+
+    impl Read for FlakyStream {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            if self.broken.load(std::sync::atomic::Ordering::Relaxed) {
+                return Err(std::io::Error::other("the connection dropped"));
+            }
+            self.inner.read(buf)
+        }
+    }
+
+    impl Seek for FlakyStream {
+        fn seek(&mut self, pos: SeekFrom) -> std::io::Result<u64> {
+            self.inner.seek(pos)
+        }
+    }
+
+    impl MediaStream for FlakyStream {
+        fn byte_len(&self) -> Option<u64> {
+            Some(self.inner.get_ref().len() as u64)
+        }
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore)]
+    fn a_failed_wavpack_seek_keeps_playing_where_it_was() {
+        let bytes = std::fs::read(fixture_path("long_44_stereo.wv")).unwrap();
+        let broken = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stream = FlakyStream {
+            inner: std::io::Cursor::new(bytes.clone()),
+            broken: std::sync::Arc::clone(&broken),
+        };
+        let mut decoder = Decoder::open_stream(Box::new(stream), Some("wv")).unwrap();
+        let mut played = drain_pcm(&mut decoder, 100_000);
+
+        broken.store(true, std::sync::atomic::Ordering::Relaxed);
+        assert!(decoder.seek(0.5).is_err());
+        broken.store(false, std::sync::atomic::Ordering::Relaxed);
+        played.extend(drain_pcm(&mut decoder, 200_000));
+
+        let straight = drain_pcm(&mut wavpack_from(bytes.clone()), played.len());
+        assert!(played == straight[..played.len()]);
+
+        let landed = decoder.seek(0.5).unwrap();
+        let frame = (landed.as_secs_f64() * 44_100.0).round() as usize;
+        let all = drain_pcm(&mut wavpack_from(bytes), usize::MAX);
+        let got = drain_pcm(&mut decoder, 20_000);
+        assert!(got == all[frame * 2..frame * 2 + got.len()]);
     }
 
     #[test]

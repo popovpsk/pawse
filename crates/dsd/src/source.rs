@@ -96,10 +96,8 @@ impl Backend {
     }
 }
 
-pub struct DsdSource {
-    backend: Backend,
+pub struct DsdConverter {
     channels: u8,
-    dsd_rate: u32,
     pcm_sample_rate: u32,
     lsbf: bool,
     tables: DsdTables,
@@ -107,6 +105,78 @@ pub struct DsdSource {
     /// `halfband_stages[stage][channel]`. Empty for DSD64 (native ÷8 output
     /// already lands on the target rate, no extra work).
     halfband_stages: Vec<Vec<HalfbandDecimator>>,
+}
+
+impl DsdConverter {
+    pub fn new(channels: u8, dsd_rate: u32, lsbf: bool) -> Self {
+        let channel_states = (0..channels).map(|_| ChannelState::new(lsbf)).collect();
+        let stage_count = extra_decimation_stages(dsd_rate);
+        let halfband_stages = (0..stage_count)
+            .map(|_| {
+                (0..channels)
+                    .map(|_| HalfbandDecimator::new(HALFBAND_TAPS))
+                    .collect()
+            })
+            .collect();
+        Self {
+            channels,
+            pcm_sample_rate: (dsd_rate / 8) >> stage_count,
+            lsbf,
+            tables: DsdTables::new(),
+            channel_states,
+            halfband_stages,
+        }
+    }
+
+    pub fn pcm_sample_rate(&self) -> u32 {
+        self.pcm_sample_rate
+    }
+
+    pub fn convert(&mut self, per_channel_bytes: &[Vec<u8>]) -> Vec<f32> {
+        let mut per_channel_pcm: Vec<Vec<f32>> = Vec::with_capacity(self.channels as usize);
+        for (bytes, state) in per_channel_bytes.iter().zip(self.channel_states.iter_mut()) {
+            let mut out = vec![0f32; bytes.len()];
+            convert::translate(state, &self.tables, self.lsbf, bytes, &mut out);
+            per_channel_pcm.push(out);
+        }
+
+        for stage in &mut self.halfband_stages {
+            let mut next_pcm: Vec<Vec<f32>> = Vec::with_capacity(self.channels as usize);
+            for (channel_pcm, decimator) in per_channel_pcm.iter().zip(stage.iter_mut()) {
+                let mut out = Vec::with_capacity(channel_pcm.len() / 2 + 1);
+                decimator.process(channel_pcm, &mut out);
+                next_pcm.push(out);
+            }
+            per_channel_pcm = next_pcm;
+        }
+
+        let out_len = per_channel_pcm.first().map(Vec::len).unwrap_or(0);
+        let mut interleaved = Vec::with_capacity(out_len * self.channels as usize);
+        for i in 0..out_len {
+            for channel in per_channel_pcm.iter() {
+                interleaved.push(channel[i]);
+            }
+        }
+        interleaved
+    }
+
+    pub fn reset(&mut self) {
+        for state in &mut self.channel_states {
+            state.reset(self.lsbf);
+        }
+        for stage in &mut self.halfband_stages {
+            for decimator in stage {
+                decimator.reset();
+            }
+        }
+    }
+}
+
+pub struct DsdSource {
+    backend: Backend,
+    channels: u8,
+    dsd_rate: u32,
+    converter: DsdConverter,
     block_bytes_per_channel: u64,
 }
 
@@ -144,27 +214,11 @@ impl DsdSource {
             }
         };
 
-        let channel_states = (0..channels).map(|_| ChannelState::new(lsbf)).collect();
-
-        let stage_count = extra_decimation_stages(dsd_rate);
-        let halfband_stages = (0..stage_count)
-            .map(|_| {
-                (0..channels)
-                    .map(|_| HalfbandDecimator::new(HALFBAND_TAPS))
-                    .collect()
-            })
-            .collect();
-        let pcm_sample_rate = (dsd_rate / 8) >> stage_count;
-
         Ok(Self {
             backend,
             channels,
             dsd_rate,
-            pcm_sample_rate,
-            lsbf,
-            tables: DsdTables::new(),
-            channel_states,
-            halfband_stages,
+            converter: DsdConverter::new(channels, dsd_rate, lsbf),
             block_bytes_per_channel,
         })
     }
@@ -173,7 +227,7 @@ impl DsdSource {
         DsdParams {
             channels: self.channels,
             dsd_rate: self.dsd_rate,
-            pcm_sample_rate: self.pcm_sample_rate,
+            pcm_sample_rate: self.converter.pcm_sample_rate(),
             pcm_bit_depth: 24,
         }
     }
@@ -195,36 +249,12 @@ impl DsdSource {
                 return Ok(None);
             }
 
-            let mut per_channel_pcm: Vec<Vec<f32>> = Vec::with_capacity(self.channels as usize);
-            for (bytes, state) in per_channel_bytes.iter().zip(self.channel_states.iter_mut()) {
-                let mut out = vec![0f32; bytes.len()];
-                convert::translate(state, &self.tables, self.lsbf, bytes, &mut out);
-                per_channel_pcm.push(out);
-            }
-
-            for stage in &mut self.halfband_stages {
-                let mut next_pcm: Vec<Vec<f32>> = Vec::with_capacity(self.channels as usize);
-                for (channel_pcm, decimator) in per_channel_pcm.iter().zip(stage.iter_mut()) {
-                    let mut out = Vec::with_capacity(channel_pcm.len() / 2 + 1);
-                    decimator.process(channel_pcm, &mut out);
-                    next_pcm.push(out);
-                }
-                per_channel_pcm = next_pcm;
-            }
-
-            let out_len = per_channel_pcm.first().map(Vec::len).unwrap_or(0);
-            if out_len == 0 {
+            let interleaved = self.converter.convert(&per_channel_bytes);
+            if interleaved.is_empty() {
                 // A very small trailing native block can be fully absorbed by
                 // the halfband cascade's decimation phase — pull the next
                 // block instead of handing back an empty (but not EOF) batch.
                 continue;
-            }
-
-            let mut interleaved = Vec::with_capacity(out_len * self.channels as usize);
-            for i in 0..out_len {
-                for channel in per_channel_pcm.iter() {
-                    interleaved.push(channel[i]);
-                }
             }
             return Ok(Some(interleaved));
         }
@@ -236,14 +266,7 @@ impl DsdSource {
         let target_block = ((total_blocks as f64) * position) as u64;
         self.backend.seek_to_block(target_block)?;
 
-        for state in &mut self.channel_states {
-            state.reset(self.lsbf);
-        }
-        for stage in &mut self.halfband_stages {
-            for decimator in stage {
-                decimator.reset();
-            }
-        }
+        self.converter.reset();
 
         let seconds =
             (target_block * self.block_bytes_per_channel * 8) as f64 / self.dsd_rate as f64;

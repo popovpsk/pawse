@@ -30,6 +30,7 @@ members = [
     "crates/lyrics",
     "crates/tag_writer",
     "crates/dsd",
+    "crates/wavpack",
     "crates/cover_search",
     "crates/artist_info",
     "crates/cast",

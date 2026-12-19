@@ -648,6 +648,7 @@ dependencies = [
  "symphonia",
  "symphonia-adapter-libopus",
  "symphonia-common",
+ "wavpack",
 ]
 
 [[package]]
@@ -10129,6 +10130,14 @@ dependencies = [
  "js-sys",
  "wasm-bindgen",
  "web-sys",
+]
+
+[[package]]
+name = "wavpack"
+version = "1.0.0"
+dependencies = [
+ "rstest",
+ "thiserror 2.0.19",
 ]
 
 [[package]]
