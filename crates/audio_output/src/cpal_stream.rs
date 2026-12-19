@@ -7,6 +7,7 @@ use cpal::{FromSample, OutputCallbackInfo, SampleFormat, SizedSample, Stream, St
 use parking_lot::RwLock;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::time::Duration;
 
 use crate::FadeEvent;
 
@@ -198,10 +199,15 @@ fn fill_f32(
     }
 }
 
+const REPEATED_ERROR_PAUSE: Duration = Duration::from_millis(50);
+
 fn on_stream_error(err: cpal::StreamError, device_lost: &AtomicBool) {
-    log::error!("Audio stream error: {}", err);
-    if !matches!(err, cpal::StreamError::BufferUnderrun) {
-        device_lost.store(true, Ordering::SeqCst);
+    if matches!(err, cpal::StreamError::BufferUnderrun) {
+        log::error!("Audio stream error: {}", err);
+    } else if device_lost.swap(true, Ordering::SeqCst) {
+        std::thread::sleep(REPEATED_ERROR_PAUSE);
+    } else {
+        log::error!("Audio stream error: {}", err);
     }
 }
 
@@ -584,6 +590,16 @@ mod tests {
     fn test_stream_invalidated_marks_device_lost() {
         let flag = AtomicBool::new(false);
         on_stream_error(cpal::StreamError::StreamInvalidated, &flag);
+        assert!(flag.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn test_repeated_error_on_a_lost_stream_is_throttled() {
+        let flag = AtomicBool::new(false);
+        on_stream_error(cpal::StreamError::DeviceNotAvailable, &flag);
+        let started = std::time::Instant::now();
+        on_stream_error(cpal::StreamError::DeviceNotAvailable, &flag);
+        assert!(started.elapsed() >= REPEATED_ERROR_PAUSE);
         assert!(flag.load(Ordering::SeqCst));
     }
 

@@ -58,6 +58,13 @@ picker and settings (`pawse/src/doc.md`), the per-platform exclusive paths
   still click (avoiding it would mean no stream until the first play). Linux: an ALSA PCM
   is PREPARED right after build, where `snd_pcm_pause` fails (cpal ignores the error); the
   engine's startup deadline releases it later, and a swap while paused is not covered.
+- A stream error other than an underrun marks the stream lost (`take_device_lost`); only
+  the first one is logged, and each repeat sleeps `REPEATED_ERROR_PAUSE` in the error
+  callback. cpal's ALSA worker calls it again right after a `poll` that keeps returning
+  POLLERR, and nothing acts on the flag before the engine's next write (none while paused
+  or stopped), so without the pause that thread spins a core and floods the log. A drop
+  of such a stream (also from the UI thread: device switch, mode toggle, quit) waits up to
+  that pause for the worker to exit.
 - `FadeState` is the lock-free envelope (gain, step, target) shared with the exclusive
   backends and the cast `Render`. The callback ramps it per frame and posts a `FadeEvent`
   at the target. A finished fade-out (gain 0, no ramp) is `frozen`: silence without
