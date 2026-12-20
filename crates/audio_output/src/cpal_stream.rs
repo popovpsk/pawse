@@ -51,7 +51,7 @@ pub enum PlaybackState {
 
 struct CpalOutputStreamInner {
     state: PlaybackState,
-    stream: Stream,
+    stream: Option<Stream>,
 }
 
 pub struct CpalOutputStream {
@@ -61,6 +61,12 @@ pub struct CpalOutputStream {
     fade: Arc<FadeState>,
     silenced: Arc<AtomicBool>,
     device_lost: Arc<AtomicBool>,
+    reopen_failed: AtomicBool,
+    device: Arc<cpal::Device>,
+    format: SampleFormat,
+    buffer_size: cpal::BufferSize,
+    #[cfg(target_os = "linux")]
+    pipewire_node: Option<String>,
     pub config: OutputConfig,
 }
 
@@ -299,6 +305,117 @@ fn preferred_period(_device: &cpal::Device, _config: &OutputConfig) -> Option<u3
     None
 }
 
+fn build_stream(
+    dev: &cpal::Device,
+    output_config: &OutputConfig,
+    render: &RenderState,
+    device_lost: &Arc<AtomicBool>,
+    format: SampleFormat,
+    buffer_size: cpal::BufferSize,
+) -> Result<Stream, cpal::BuildStreamError> {
+    let channels = output_config.channels as usize;
+    let stream_config = StreamConfig {
+        channels: output_config.channels as u16,
+        sample_rate: output_config.sample_rate,
+        buffer_size,
+    };
+
+    // F32 takes a direct path (no per-sample conversion); integer formats
+    // go through the converting builder.
+    match format {
+        SampleFormat::F32 => {
+            let (render, device_lost) = (render.clone(), device_lost.clone());
+            dev.build_output_stream(
+                &stream_config,
+                move |data: &mut [f32], _: &OutputCallbackInfo| {
+                    render.fill(channels, data);
+                },
+                move |err| on_stream_error(err, &device_lost),
+                None,
+            )
+        }
+        SampleFormat::I32 => build_converting_stream::<i32>(
+            dev,
+            &stream_config,
+            render.clone(),
+            device_lost.clone(),
+            channels,
+        ),
+        SampleFormat::I16 => build_converting_stream::<i16>(
+            dev,
+            &stream_config,
+            render.clone(),
+            device_lost.clone(),
+            channels,
+        ),
+        SampleFormat::U16 => build_converting_stream::<u16>(
+            dev,
+            &stream_config,
+            render.clone(),
+            device_lost.clone(),
+            channels,
+        ),
+        SampleFormat::U8 => build_converting_stream::<u8>(
+            dev,
+            &stream_config,
+            render.clone(),
+            device_lost.clone(),
+            channels,
+        ),
+        // Formats we don't convert to (I24, I64, F64, …). Surface as an
+        // error; the caller installs a fallback rather than dying.
+        _ => Err(cpal::BuildStreamError::StreamConfigNotSupported),
+    }
+}
+
+fn open_stream(
+    dev: &cpal::Device,
+    output_config: &OutputConfig,
+    render: &RenderState,
+    device_lost: &Arc<AtomicBool>,
+) -> Result<(Stream, SampleFormat, cpal::BufferSize), AudioError> {
+    let format = negotiate_sample_format(dev);
+    let build =
+        |buffer_size| build_stream(dev, output_config, render, device_lost, format, buffer_size);
+
+    let fixed = preferred_period(dev, output_config).and_then(|frames| {
+        let buffer_size = cpal::BufferSize::Fixed(frames);
+        match build(buffer_size) {
+            Ok(stream) => Some((stream, buffer_size)),
+            Err(e) => {
+                log::warn!(
+                    "audio output: device rejected a {frames}-frame period ({e}); falling back to its default"
+                );
+                None
+            }
+        }
+    });
+
+    let (stream, buffer_size) = match fixed {
+        Some(opened) => opened,
+        None => (
+            build(cpal::BufferSize::Default)
+                .map_err(|e| AudioError::Output(format!("{e} (sample format {format:?})")))?,
+            cpal::BufferSize::Default,
+        ),
+    };
+    Ok((stream, format, buffer_size))
+}
+
+#[cfg(target_os = "linux")]
+fn stop_unplayed(inner: &mut CpalOutputStreamInner) {
+    inner.stream = None;
+}
+
+#[cfg(not(target_os = "linux"))]
+fn stop_unplayed(inner: &mut CpalOutputStreamInner) {
+    if let Some(stream) = &inner.stream
+        && let Err(e) = stream.pause()
+    {
+        log::error!("audio output: failed to stop idle stream: {}", e);
+    }
+}
+
 impl CpalOutputStream {
     pub fn new(
         buffer: Arc<AudioRingBuffer>,
@@ -315,88 +432,13 @@ impl CpalOutputStream {
             silenced: silenced.clone(),
         };
         let device_lost = Arc::new(AtomicBool::new(false));
-        let channels = output_config.channels as usize;
-
-        let stream_config = |buffer_size: cpal::BufferSize| StreamConfig {
-            channels: output_config.channels as u16,
-            sample_rate: output_config.sample_rate,
-            buffer_size,
-        };
-
-        let dev = &device.device;
-        let format = negotiate_sample_format(dev);
-
-        // F32 takes a direct path (no per-sample conversion); integer formats
-        // go through the converting builder.
-        let build = |stream_config: &StreamConfig| -> Result<Stream, cpal::BuildStreamError> {
-            match format {
-                SampleFormat::F32 => {
-                    let (render, device_lost) = (render.clone(), device_lost.clone());
-                    dev.build_output_stream(
-                        stream_config,
-                        move |data: &mut [f32], _: &OutputCallbackInfo| {
-                            render.fill(channels, data);
-                        },
-                        move |err| on_stream_error(err, &device_lost),
-                        None,
-                    )
-                }
-                SampleFormat::I32 => build_converting_stream::<i32>(
-                    dev,
-                    stream_config,
-                    render.clone(),
-                    device_lost.clone(),
-                    channels,
-                ),
-                SampleFormat::I16 => build_converting_stream::<i16>(
-                    dev,
-                    stream_config,
-                    render.clone(),
-                    device_lost.clone(),
-                    channels,
-                ),
-                SampleFormat::U16 => build_converting_stream::<u16>(
-                    dev,
-                    stream_config,
-                    render.clone(),
-                    device_lost.clone(),
-                    channels,
-                ),
-                SampleFormat::U8 => build_converting_stream::<u8>(
-                    dev,
-                    stream_config,
-                    render.clone(),
-                    device_lost.clone(),
-                    channels,
-                ),
-                // Formats we don't convert to (I24, I64, F64, …). Surface as an
-                // error; the caller installs a fallback rather than dying.
-                _ => Err(cpal::BuildStreamError::StreamConfigNotSupported),
-            }
-        };
-
-        let fixed = preferred_period(dev, &output_config).and_then(|frames| {
-            match build(&stream_config(cpal::BufferSize::Fixed(frames))) {
-                Ok(stream) => Some(stream),
-                Err(e) => {
-                    log::warn!(
-                        "audio output: device rejected a {frames}-frame period ({e}); falling back to its default"
-                    );
-                    None
-                }
-            }
-        });
-
-        let output_stream = match fixed {
-            Some(stream) => stream,
-            None => build(&stream_config(cpal::BufferSize::Default))
-                .map_err(|e| AudioError::Output(format!("{e} (sample format {format:?})")))?,
-        };
+        let (output_stream, format, buffer_size) =
+            open_stream(&device.device, &output_config, &render, &device_lost)?;
 
         Ok(Self {
             inner: RwLock::new(CpalOutputStreamInner {
                 state: PlaybackState::Idle,
-                stream: output_stream,
+                stream: Some(output_stream),
             }),
             buffer: buffer.clone(),
             config: output_config,
@@ -404,11 +446,60 @@ impl CpalOutputStream {
             fade,
             silenced,
             device_lost,
+            reopen_failed: AtomicBool::new(false),
+            device: device.device,
+            format,
+            buffer_size,
+            #[cfg(target_os = "linux")]
+            pipewire_node: std::env::var("PIPEWIRE_NODE").ok(),
         })
+    }
+
+    fn reopen(&self) -> bool {
+        let mut inner = self.inner.write();
+        if inner.state != PlaybackState::Playing {
+            return false;
+        }
+        if inner.stream.is_some() {
+            return true;
+        }
+        #[cfg(target_os = "linux")]
+        crate::device::set_pipewire_node(self.pipewire_node.as_deref());
+        let render = RenderState {
+            buffer: self.buffer.clone(),
+            volume: self.volume.clone(),
+            fade: self.fade.clone(),
+            silenced: self.silenced.clone(),
+        };
+        match build_stream(
+            &self.device,
+            &self.config,
+            &render,
+            &self.device_lost,
+            self.format,
+            self.buffer_size,
+        ) {
+            Ok(stream) => {
+                if let Err(e) = stream.play() {
+                    log::error!("audio output: failed to start reopened stream: {}", e);
+                }
+                inner.stream = Some(stream);
+                true
+            }
+            Err(e) => {
+                log::error!("audio output: failed to reopen the released stream: {}", e);
+                self.reopen_failed.store(true, Ordering::SeqCst);
+                false
+            }
+        }
     }
 
     pub fn take_device_lost(&self) -> bool {
         self.device_lost.swap(false, Ordering::SeqCst)
+    }
+
+    pub fn take_reopen_failed(&self) -> bool {
+        self.reopen_failed.swap(false, Ordering::SeqCst)
     }
 
     /// Starts a fade ramp toward `target` (0.0 = out, 1.0 = in) over
@@ -429,19 +520,24 @@ impl CpalOutputStream {
     }
 
     pub fn release(&self) {
-        let inner = self.inner.read();
+        let mut inner = self.inner.write();
         if inner.state == PlaybackState::Playing {
             return;
         }
-        if let Err(e) = inner.stream.pause() {
-            log::error!("audio output: failed to stop idle stream: {}", e);
-        }
+        stop_unplayed(&mut inner);
     }
 }
 
 impl AudioOutput for CpalOutputStream {
     fn write(&self, samples: &AudioBatch) -> usize {
-        if self.inner.read().state != PlaybackState::Playing {
+        let released = {
+            let inner = self.inner.read();
+            if inner.state != PlaybackState::Playing {
+                return 0;
+            }
+            inner.stream.is_none()
+        };
+        if released && !self.reopen() {
             return 0;
         }
 
@@ -459,11 +555,7 @@ impl AudioOutput for CpalOutputStream {
                 self.silenced.store(true, Ordering::SeqCst);
                 inner.state = PlaybackState::Paused;
             }
-            PlaybackState::Idle => {
-                if let Err(e) = inner.stream.pause() {
-                    log::error!("audio output: failed to stop unused stream: {}", e);
-                }
-            }
+            PlaybackState::Idle => stop_unplayed(&mut inner),
             PlaybackState::Paused => {}
         }
     }
@@ -474,7 +566,9 @@ impl AudioOutput for CpalOutputStream {
             return;
         }
         self.silenced.store(false, Ordering::SeqCst);
-        if let Err(e) = inner.stream.play() {
+        if let Some(stream) = &inner.stream
+            && let Err(e) = stream.play()
+        {
             log::error!("audio output: failed to resume stream: {}", e);
         }
         inner.state = PlaybackState::Playing;
@@ -687,6 +781,38 @@ mod tests {
         output.release();
         assert!(output.is_playing());
         assert!(!output.silenced.load(Ordering::SeqCst));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn test_release_closes_the_stream_and_a_write_reopens_it() {
+        let (h, d) = make_test_device();
+        let selected_device = SelectedOutputDevice { host: h, device: d };
+        let output =
+            CpalOutputStream::new(make_test_buffer(), make_test_config(), selected_device).unwrap();
+        output.resume();
+        output.pause();
+        output.release();
+        assert!(output.inner.read().stream.is_none());
+
+        output.resume();
+        assert!(output.inner.read().stream.is_none());
+        output.write(&make_test_batch(vec![0.5, -0.5]));
+        assert!(output.inner.read().stream.is_some());
+        assert!(!output.take_device_lost());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn test_pausing_an_unplayed_stream_closes_it() {
+        let (h, d) = make_test_device();
+        let selected_device = SelectedOutputDevice { host: h, device: d };
+        let output =
+            CpalOutputStream::new(make_test_buffer(), make_test_config(), selected_device).unwrap();
+        output.pause();
+        assert!(output.inner.read().stream.is_none());
+        assert_eq!(output.write(&make_test_batch(vec![0.5, -0.5])), 0);
+        assert!(output.inner.read().stream.is_none());
     }
 
     #[test]

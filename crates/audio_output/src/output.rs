@@ -929,7 +929,11 @@ impl Output {
         let playing = self.play_intent.load(Ordering::SeqCst);
         match self.current.read().as_ref() {
             Some(OutputMode::Shared(s)) if playing => s.resume(),
-            Some(OutputMode::Shared(s)) => s.pause(),
+            Some(OutputMode::Shared(s)) => {
+                s.pause();
+                #[cfg(target_os = "linux")]
+                s.release();
+            }
             Some(OutputMode::Exclusive(e)) if playing => e.resume(),
             Some(OutputMode::Exclusive(e)) => e.pause(),
             None => {}
@@ -1106,6 +1110,7 @@ impl AudioOutput for Output {
         // recovery cycle (tear down + switch to default device), and we have to
         // do that OUTSIDE the read lock — otherwise take_current would deadlock.
         let mut disconnect = false;
+        let mut reopen_failed = false;
         {
             let current = self.current.read();
             match current.as_ref() {
@@ -1119,11 +1124,17 @@ impl AudioOutput for Output {
                 Some(OutputMode::Shared(s)) if s.take_device_lost() => {
                     disconnect = true;
                 }
+                Some(OutputMode::Shared(s)) if s.take_reopen_failed() => {
+                    reopen_failed = true;
+                }
                 Some(OutputMode::Shared(_)) | None => {}
             }
         }
         if disconnect {
             self.handle_device_disconnect();
+        } else if reopen_failed {
+            let _swap = self.begin_swap();
+            let _ = self.take_current();
         }
 
         let has_stream = self.current.read().is_some();

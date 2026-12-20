@@ -152,7 +152,7 @@ bare cpal, and zeros rendered before the stop do not help); players that avoid i
 Cog, Chromium) keep the unit running with silence and stop it after an idle timeout.
 Elsewhere the artifact was never heard; the delay only covers quick pause/resume and frees
 the device sooner for exclusive apps and PipeWire's suspend-on-idle. The stream side of
-this is in `audio_output/src/doc.md`.
+this (on Linux the release closes the stream) is in `audio_output/src/doc.md`.
 
 - The deadline is the engine's state, not the stream's. `pause_output` (every pause on a
   user or track action) sets `release_at`; `handle_play`, the only way into `Playing`,

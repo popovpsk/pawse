@@ -44,27 +44,38 @@ picker and settings (`pawse/src/doc.md`), the per-platform exclusive paths
 - `pause` does not stop a playing stream: it sets `silenced`, the callback emits zeros
   without draining the buffer, and `resume` clears it and calls `Stream::play`. `release`
   (`Output::release_paused`, called by the engine's deadline) calls `Stream::pause` on a
-  stream that is not playing. There is no own "running" flag: cpal's play/pause are
-  idempotent on CoreAudio, WASAPI and ALSA, and cpal may start a stream by itself at build
-  (CoreAudio does; ALSA at its start threshold), so a flag would be wrong for a fresh
-  stream. The callback reads `silenced` with `Acquire`, so after seeing `false` it also
+  stream that is not playing (Linux closes it instead, below). There is no own "running"
+  flag: cpal's play/pause are idempotent on CoreAudio, WASAPI and ALSA, and cpal may start
+  a stream by itself at build (CoreAudio does; ALSA at its start threshold), so a flag
+  would be wrong for a fresh stream. The callback reads `silenced` with `Acquire`, so after seeing `false` it also
   sees the fade `handle_play` set up before `resume`.
-- `pause` on a stream that never played (`Idle`) calls `Stream::pause` for the same reason.
+- `pause` on a stream that never played (`Idle`) stops it the same way as `release`.
   `Output::new` pauses the startup stream; a swap while paused ends in `StreamSwap` →
   `sync_play_state` → `pause`; a swap while playing calls `resume` on the new stream, so a
   format change mid-playback does not stop and restart it.
-- Known gaps: macOS starts the unit at build and `pause` stops it at once, a brief attach
+- Known gap: macOS starts the unit at build and `pause` stops it at once, a brief attach
   and detach — launching or switching device while paused with another app playing may
-  still click (avoiding it would mean no stream until the first play). Linux: an ALSA PCM
-  is PREPARED right after build, where `snd_pcm_pause` fails (cpal ignores the error); the
-  engine's startup deadline releases it later, and a swap while paused is not covered.
+  still click (avoiding it would mean no stream until the first play).
+- Linux: `release` and a pause of an `Idle` stream drop the cpal stream, which closes the
+  PCM; the first `write` after `resume` reopens it on the same device, with the same ring,
+  fade, volume and `PIPEWIRE_NODE`, and with the sample format and period the first open
+  settled on, so a resume costs one open. `snd_pcm_pause` cannot be relied on there: a PCM
+  is PREPARED right after build, where it fails, and cpal starts it on its own two periods
+  later (a swap while paused, the startup stream); cards without hardware pause (bcm2835)
+  refuse it always. cpal ignores the error, so such a stream would play silence forever.
+- The reopen waits for a `write`, not `resume`, so a track in another format opens only its
+  own stream (`Output::write` rebuilds before writing). A reopen that fails (a direct ALSA
+  card another client took meanwhile) is not a disconnect: `Output::write` drops the
+  stream and the no-stream reopen takes over, which keeps the pin of a busy device.
+- A swap that ends with nothing playing releases the new stream at once on Linux
+  (`sync_play_state`): the engine's deadline may have fired while the swap held no stream.
 - A stream error other than an underrun marks the stream lost (`take_device_lost`); only
   the first one is logged, and each repeat sleeps `REPEATED_ERROR_PAUSE` in the error
   callback. cpal's ALSA worker calls it again right after a `poll` that keeps returning
   POLLERR, and nothing acts on the flag before the engine's next write (none while paused
-  or stopped), so without the pause that thread spins a core and floods the log. A drop
-  of such a stream (also from the UI thread: device switch, mode toggle, quit) waits up to
-  that pause for the worker to exit.
+  or stopped; on Linux, until the deadline closes it), so without the pause that thread
+  spins a core and floods the log. A drop of such a stream (also from the UI thread: device
+  switch, mode toggle, quit) waits up to that pause for the worker to exit.
 - `FadeState` is the lock-free envelope (gain, step, target) shared with the exclusive
   backends and the cast `Render`. The callback ramps it per frame and posts a `FadeEvent`
   at the target. A finished fade-out (gain 0, no ramp) is `frozen`: silence without
