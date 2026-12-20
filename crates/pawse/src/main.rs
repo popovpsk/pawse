@@ -161,6 +161,10 @@ pub(crate) fn build_window_options(cx: &mut App) -> WindowOptions {
         inactive_frame_interval: Some(std::time::Duration::from_nanos(1_000_000_000 / 60)),
         #[cfg(target_os = "linux")]
         window_background: WindowBackgroundAppearance::Transparent,
+        // Acrylic blur behind the main window on Windows. The Acrylic theme's
+        // translucent surfaces let it show through; opaque themes simply cover it.
+        #[cfg(target_os = "windows")]
+        window_background: WindowBackgroundAppearance::Blurred,
         #[cfg(target_os = "linux")]
         window_decorations: Some(WindowDecorations::Client),
         ..Default::default()

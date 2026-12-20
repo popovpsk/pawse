@@ -14,11 +14,24 @@ use serde::{Deserialize, Serialize};
 use crate::localization::tr;
 use crate::similar_tracks::Familiarity;
 
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum ThemeChoice {
-    #[default]
     System,
     Named(String),
+}
+
+/// Name of the bundled translucent theme that pairs with the acrylic window.
+pub const ACRYLIC_THEME: &str = "Acrylic Dark";
+
+impl Default for ThemeChoice {
+    /// Windows defaults to the acrylic theme; other platforms follow the system.
+    fn default() -> Self {
+        if cfg!(target_os = "windows") {
+            Self::Named(ACRYLIC_THEME.to_string())
+        } else {
+            Self::System
+        }
+    }
 }
 
 impl ThemeChoice {
@@ -2266,7 +2279,7 @@ mod tests {
         assert!(!path.exists());
 
         let store = SettingsStore::load_from(path.clone());
-        assert_eq!(store.theme(), ThemeChoice::System);
+        assert_eq!(store.theme(), ThemeChoice::default());
         assert!(store.music_folders().is_empty());
 
         cleanup(&path);
@@ -2410,7 +2423,7 @@ mod tests {
         fs::write(&path, "{ this is not valid json").unwrap();
 
         let store = SettingsStore::load_from(path.clone());
-        assert_eq!(store.theme(), ThemeChoice::System);
+        assert_eq!(store.theme(), ThemeChoice::default());
         assert!(store.music_folders().is_empty());
 
         cleanup(&path);
