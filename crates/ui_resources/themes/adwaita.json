@@ -7,11 +7,8 @@
       "name": "Adwaita Light",
       "mode": "light",
       "shadow": true,
-      "font.family": "Adwaita Sans",
-      "mono_font.family": "Adwaita Mono",
       "radius": 6,
       "radius.lg": 12,
-      "window.radius": 12,
       "colors": {
         "background": "#FAFAFB",
         "foreground": "#323237",
@@ -104,7 +101,6 @@
         "group_box.foreground": "#323237",
         "group_box.title.foreground": "#323237",
         "accordion.background": "#FFFFFF",
-        "accordion.hover.background": "#F5F5F6",
         "description_list.label.background": "#F3F3F5",
         "description_list.label.foreground": "#77767B",
 
@@ -194,11 +190,8 @@
       "name": "Adwaita Dark",
       "mode": "dark",
       "shadow": true,
-      "font.family": "Adwaita Sans",
-      "mono_font.family": "Adwaita Mono",
       "radius": 6,
       "radius.lg": 12,
-      "window.radius": 12,
       "colors": {
         "background": "#222226",
         "foreground": "#FFFFFF",
@@ -291,7 +284,6 @@
         "group_box.foreground": "#FFFFFF",
         "group_box.title.foreground": "#FFFFFF",
         "accordion.background": "#343437",
-        "accordion.hover.background": "#3C3C40",
         "description_list.label.background": "#28282C",
         "description_list.label.foreground": "#9B9B9E",
 
