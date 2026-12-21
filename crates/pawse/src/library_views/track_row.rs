@@ -215,6 +215,29 @@ pub(crate) fn build_haystacks(
         .collect()
 }
 
+pub(crate) fn build_haystacks_with_lyrics(
+    tracks: &[Rc<music_library::Track>],
+    artists: &HashMap<i64, SharedString>,
+    library: &LibraryService,
+    search_lyrics: bool,
+) -> Vec<String> {
+    tracks
+        .iter()
+        .map(|track| {
+            let artist = artists
+                .get(&track.id)
+                .map(SharedString::as_str)
+                .unwrap_or("");
+            let mut haystack = format!("{} {}", track.title, artist);
+            if search_lyrics && let Some(lyrics) = library.lyrics_text(track.id) {
+                haystack.push(' ');
+                haystack.push_str(&lyrics);
+            }
+            haystack
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use rstest::rstest;

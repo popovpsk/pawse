@@ -15,6 +15,7 @@ use music_library::{ArtistGrouping, GenreSort};
 use ui_resources::i18n::view_menu_strings;
 
 use crate::cover_backdrop::{popover_bg, veil_factor};
+use crate::localization::tr;
 use crate::settings_store::{
     AlbumsArtistDisplay, AlbumsSort, ArtistPicture, ArtistsSort, LibraryLayout, SettingsStore,
     notify_save_error,
@@ -241,6 +242,14 @@ fn tracks_menu(
             settings.playlists_show_unavailable(),
             colors,
             SettingsStore::set_playlists_show_unavailable,
+        ))
+        .child(separator(colors))
+        .child(switch_row(
+            "search-lyrics",
+            tr().lyrics.clone(),
+            settings.search_lyrics(),
+            colors,
+            SettingsStore::set_search_lyrics,
         ))
 }
 

@@ -9,7 +9,7 @@ use gpui::{
     canvas, div, ease_out_quint, px, svg,
 };
 use gpui_component::{
-    StyledExt,
+    StyledExt, WindowExt,
     input::{InputEvent, InputState},
     slider::{SliderEvent, SliderState},
     theme::ThemeRegistry,
@@ -98,6 +98,7 @@ pub struct MainView {
     view_menu_tab: Option<ViewMenuTab>,
     show_settings: bool,
     show_tools: bool,
+    lyric_engine_busy: bool,
     tools_view: Entity<crate::tools::ToolsView>,
     cover_mode: bool,
     cover_mode_view: Entity<CoverModeView>,
@@ -667,6 +668,7 @@ impl MainView {
             view_menu_tab,
             show_settings: false,
             show_tools: false,
+            lyric_engine_busy: false,
             tools_view: cx
                 .new(|cx| crate::tools::ToolsView::new(sleep_timer_controls.clone(), window, cx)),
             cover_mode: false,
@@ -774,6 +776,71 @@ impl MainView {
         let library_view = self.library_view.clone();
         library_view.update(cx, |v, cx| v.apply_search("", cx));
         self.focus_handle.focus(window, cx);
+    }
+
+    fn start_lyric_engine(&mut self, cx: &mut Context<Self>) {
+        if self.lyric_engine_busy {
+            return;
+        }
+        self.lyric_engine_busy = true;
+        cx.notify();
+
+        let library = cx.global::<crate::services::Services>().library.clone();
+        let remote_media = cx
+            .global::<crate::services::Services>()
+            .remote_media
+            .clone();
+        let task =
+            cx.background_spawn(
+                async move { crate::lyric_engine::upbeat_mix(&library, &remote_media) },
+            );
+        cx.spawn(async move |this, cx| {
+            let tracks = task.await;
+            if let Some(first) = tracks.first().cloned() {
+                let count = tracks.len();
+                cx.update(|cx| {
+                    let services = cx.global::<crate::services::Services>().clone();
+                    services
+                        .playback_queue
+                        .borrow_mut()
+                        .set_tracks_and_play_at(
+                            tracks.into_iter().map(std::rc::Rc::new).collect(),
+                            0,
+                            crate::playback_queue::QueueSource::AllTracks,
+                        );
+                    services.play_track(&first);
+                    crate::services::queue_mutated(cx);
+                    if let Some(window) = crate::main_window(cx) {
+                        let _ = window.update(cx, |_, window, cx| {
+                            window.push_notification(
+                                gpui_component::notification::Notification::success(format!(
+                                    "Lyric Engine created an upbeat mix with {count} tracks."
+                                )),
+                                cx,
+                            );
+                        });
+                    }
+                });
+            } else {
+                cx.update(|cx| {
+                    if let Some(window) = crate::main_window(cx) {
+                        let _ = window.update(cx, |_, window, cx| {
+                            window.push_notification(
+                                gpui_component::notification::Notification::info(
+                                    "No tracks matched upbeat lyrics and a tempo of at least 100 BPM.",
+                                ),
+                                cx,
+                            );
+                        });
+                    }
+                });
+            }
+            let _ = this.update(cx, |this, cx| {
+                this.lyric_engine_busy = false;
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn on_seek_forward(&mut self, _: &SeekForward, _: &mut Window, cx: &mut Context<Self>) {
@@ -1073,6 +1140,7 @@ impl Render for MainView {
                 .updater
                 .as_ref()
                 .is_some_and(|entity| entity.read(cx).has_staged_update()),
+            lyric_engine_busy: self.lyric_engine_busy,
         });
         let header_below = header_state
             .filter(|_| !header_in_bar)

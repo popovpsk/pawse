@@ -29,8 +29,8 @@ use crate::library_service::{LibraryEvent, LibraryService};
 use crate::library_views::albums_view::no_matches;
 use crate::library_views::playlist_export;
 use crate::library_views::track_row::{
-    CoverTrackRow, TITLE_MIN_WIDTH, TrackListPrefs, TrackNames, build_haystacks, track_columns,
-    unavailable_label,
+    CoverTrackRow, TITLE_MIN_WIDTH, TrackListPrefs, TrackNames, build_haystacks_with_lyrics,
+    track_columns, unavailable_label,
 };
 use crate::localization::{LangChanged, tr};
 use crate::playback_queue::QueueSource;
@@ -79,6 +79,7 @@ pub struct PlaylistTracksView {
     row_data: Vec<CoverTrackRow>,
     names: TrackNames,
     haystacks: Vec<String>,
+    search_lyrics: bool,
     prefs: TrackListPrefs,
     unavailable: Option<SharedString>,
     items: Vec<Item>,
@@ -110,7 +111,9 @@ impl PlaylistTracksView {
 
         let tracks_all = load_tracks(source, &library);
         let names = TrackNames::load(&library, &tracks_all);
-        let haystacks = build_haystacks(&tracks_all, &names.artists);
+        let search_lyrics = cx.global::<SettingsStore>().search_lyrics();
+        let haystacks =
+            build_haystacks_with_lyrics(&tracks_all, &names.artists, &library, search_lyrics);
         let prefs = TrackListPrefs::read(cx.global::<SettingsStore>());
 
         let current_track_id = services
@@ -153,6 +156,20 @@ impl PlaylistTracksView {
                         cx.notify();
                     }
                 }
+                LibraryEvent::LyricsChanged { track_id }
+                    if this.search_lyrics
+                        && this.tracks_all.iter().any(|track| track.id == *track_id) =>
+                {
+                    let library = cx.global::<Services>().library.clone();
+                    this.haystacks = build_haystacks_with_lyrics(
+                        &this.tracks_all,
+                        &this.names.artists,
+                        &library,
+                        true,
+                    );
+                    this.recompute_visible(cx);
+                    cx.notify();
+                }
                 _ => {}
             },
         );
@@ -165,13 +182,27 @@ impl PlaylistTracksView {
 
         let settings_observer = cx.observe_global::<SettingsStore>(|this, cx| {
             let prefs = TrackListPrefs::read(cx.global::<SettingsStore>());
-            if prefs == this.prefs {
+            let search_lyrics = cx.global::<SettingsStore>().search_lyrics();
+            if prefs == this.prefs && search_lyrics == this.search_lyrics {
                 return;
             }
             let rows_changed = prefs.unavailable != this.prefs.unavailable;
+            let lyrics_changed = search_lyrics != this.search_lyrics;
             this.prefs = prefs;
+            this.search_lyrics = search_lyrics;
+            if lyrics_changed {
+                let library = cx.global::<Services>().library.clone();
+                this.haystacks = build_haystacks_with_lyrics(
+                    &this.tracks_all,
+                    &this.names.artists,
+                    &library,
+                    search_lyrics,
+                );
+            }
             if rows_changed {
                 this.unavailable = unavailable_label(&this.tracks_all, prefs.unavailable);
+            }
+            if rows_changed || lyrics_changed {
                 this.recompute_visible(cx);
             }
             cx.notify();
@@ -217,6 +248,7 @@ impl PlaylistTracksView {
             row_data: Vec::new(),
             names,
             haystacks,
+            search_lyrics,
             prefs,
             items: Vec::new(),
             item_sizes: Rc::new(Vec::new()),
@@ -239,7 +271,12 @@ impl PlaylistTracksView {
         let library = cx.global::<Services>().library.clone();
         self.tracks_all = load_tracks(self.source, &library);
         self.names = TrackNames::load(&library, &self.tracks_all);
-        self.haystacks = build_haystacks(&self.tracks_all, &self.names.artists);
+        self.haystacks = build_haystacks_with_lyrics(
+            &self.tracks_all,
+            &self.names.artists,
+            &library,
+            self.search_lyrics,
+        );
         self.unavailable = unavailable_label(&self.tracks_all, self.prefs.unavailable);
         self.recompute_visible(cx);
         cx.notify();

@@ -928,6 +928,13 @@ impl LibraryService {
         }
     }
 
+    pub fn lyrics_text(&self, track_id: i64) -> Option<String> {
+        read_lyrics_variants(&*self.repo, track_id)
+            .into_iter()
+            .find(|lyrics| !lyrics.text.trim().is_empty())
+            .map(|lyrics| lyrics.text)
+    }
+
     pub fn library_access(&self) -> LibraryAccess {
         LibraryAccess {
             repo: self.repo.clone(),
