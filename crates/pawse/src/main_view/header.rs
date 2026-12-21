@@ -48,6 +48,7 @@ pub(super) struct HeaderState {
     pub current_tab: LibraryRootTab,
     pub view_menu_tab: Option<ViewMenuTab>,
     pub update_ready: bool,
+    pub lyric_engine_busy: bool,
 }
 
 pub(super) struct HeaderParts {
@@ -205,6 +206,14 @@ fn render_header(state: HeaderState, parts: &HeaderParts, cx: &mut Context<MainV
                 ))
             })
             .child(cover_mode_button(cover_mode, colors, scale, cx))
+            .when(!cover_mode, |d| {
+                d.child(lyric_engine_button(
+                    state.lyric_engine_busy,
+                    colors,
+                    scale,
+                    cx,
+                ))
+            })
         });
     let left_group = div()
         .flex_1()
@@ -441,6 +450,39 @@ fn cover_mode_button(
         .child(
             svg()
                 .path("icons/s1-cover.svg")
+                .size(px(20. * scale))
+                .text_color(fg),
+        )
+}
+
+fn lyric_engine_button(
+    busy: bool,
+    colors: TabColors,
+    scale: f32,
+    cx: &mut Context<MainView>,
+) -> impl IntoElement {
+    let fg = if busy {
+        colors.primary
+    } else {
+        colors.foreground
+    };
+    let active_bg = colors.active_bg;
+    let hover_bg = colors.hover_bg;
+
+    div()
+        .id("lyric_engine")
+        .size(px(36. * scale))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .when(busy, move |d| d.bg(active_bg))
+        .hover(move |s| s.bg(hover_bg))
+        .tooltip(|window, cx| Tooltip::new("Lyric Engine · upbeat mix").build(window, cx))
+        .on_click(cx.listener(|this, _, _, cx| this.start_lyric_engine(cx)))
+        .child(
+            svg()
+                .path("icons/sparkles.svg")
                 .size(px(20. * scale))
                 .text_color(fg),
         )

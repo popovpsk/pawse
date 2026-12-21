@@ -38,6 +38,7 @@ pub mod library_sources;
 pub mod library_views;
 pub mod library_watcher;
 pub mod localization;
+pub mod lyric_engine;
 pub mod lyrics_blur;
 pub mod lyrics_fill;
 pub mod lyrics_view;

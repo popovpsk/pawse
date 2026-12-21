@@ -610,6 +610,8 @@ pub struct UserSettings {
     pub playlists_show_album: bool,
     #[serde(default)]
     pub playlists_show_year: bool,
+    #[serde(default)]
+    pub search_lyrics: bool,
     #[serde(default = "default_true")]
     pub playlists_show_unavailable: bool,
     #[serde(default)]
@@ -783,6 +785,7 @@ impl Default for UserSettings {
             playlists_show_artist: true,
             playlists_show_album: false,
             playlists_show_year: false,
+            search_lyrics: false,
             playlists_show_unavailable: true,
             tools_enabled: true,
             volume_normalization: false,
@@ -1714,6 +1717,15 @@ impl SettingsStore {
         self.save()
     }
 
+    pub fn search_lyrics(&self) -> bool {
+        self.settings.search_lyrics
+    }
+
+    pub fn set_search_lyrics(&mut self, enabled: bool) -> anyhow::Result<()> {
+        self.settings.search_lyrics = enabled;
+        self.save()
+    }
+
     pub fn playlists_show_unavailable(&self) -> bool {
         self.settings.playlists_show_unavailable
     }
@@ -2632,6 +2644,7 @@ mod tests {
             playlists_show_artist: false,
             playlists_show_album: true,
             playlists_show_year: true,
+            search_lyrics: true,
             playlists_show_unavailable: false,
             tools_enabled: true,
             volume_normalization: false,
@@ -2775,6 +2788,7 @@ mod tests {
         assert!(!back.playlists_show_artist);
         assert!(back.playlists_show_album);
         assert!(back.playlists_show_year);
+        assert!(back.search_lyrics);
         assert!(!back.playlists_show_unavailable);
         assert_eq!(back.playback.queue.len(), 1);
         assert_eq!(back.playback.queue[0], track);
