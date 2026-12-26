@@ -29,7 +29,7 @@ pub const NO_METADATA_ARTIST_ID: i64 = -2;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::HashMap;
+    use std::collections::{HashMap, HashSet};
     use std::path::PathBuf;
 
     fn create_test_db() -> (SqliteLibrary, PathBuf) {
@@ -4481,6 +4481,46 @@ mod tests {
         lib.set_source_available(source, true).unwrap();
         scan(&lib, vec![]);
         assert_eq!(lib.playback_locators(id).unwrap(), vec![(remote, 0)]);
+    }
+
+    #[test]
+    fn items_count_as_kept_while_an_enabled_source_lists_them() {
+        let (lib, _path) = create_test_db();
+        lib.reconcile_local_sources(&folders(&["/music"])).unwrap();
+        let ids = servers(&lib, &["me@http://one", "me@http://two"]);
+        let (one, two) = (ids[0], ids[1]);
+        lib.apply_remote_listing(
+            one,
+            &[
+                remote_song("a", "A"),
+                remote_song("b", "B"),
+                remote_song("c", "C"),
+            ],
+        )
+        .unwrap();
+        lib.apply_remote_listing(two, &[remote_song("b2", "B"), remote_song("x", "X")])
+            .unwrap();
+        scan(&lib, vec![scan_track("/music/c.flac", "C")]);
+        let items = lib
+            .items_by_remote_key(one, &["a".into(), "b".into(), "c".into()])
+            .unwrap();
+        let (a, b, c) = (items["a"], items["b"], items["c"]);
+        let kept = || lib.items_in_enabled_sources(&[a, b, c, 9_999]).unwrap();
+        assert_eq!(kept(), HashSet::from([a, b, c]));
+        assert!(lib.source_enabled(one).unwrap());
+
+        servers(&lib, &["me@http://two"]);
+        assert!(!lib.source_enabled(one).unwrap() && lib.source_enabled(two).unwrap());
+        assert_eq!(kept(), HashSet::from([b, c]));
+
+        lib.set_source_available(two, false).unwrap();
+        assert_eq!(kept(), HashSet::from([b, c]));
+
+        lib.apply_remote_listing(two, &[remote_song("x", "X")])
+            .unwrap();
+        assert_eq!(kept(), HashSet::from([c]));
+        assert!(lib.items_in_enabled_sources(&[]).unwrap().is_empty());
+        assert!(!lib.source_enabled(9_999).unwrap());
     }
 
     #[test]

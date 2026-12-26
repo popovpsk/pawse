@@ -2061,6 +2061,17 @@ impl ScanScope {
     }
 }
 
+pub fn folders_scanned(repo: &dyn LibraryRepository, folders: &[PathBuf]) -> bool {
+    let seen = |scanned: &str| {
+        folders.iter().all(|folder| {
+            let folder = folder.to_string_lossy();
+            scanned.lines().any(|line| line == folder)
+        })
+    };
+    matches!(repo.scan_fingerprint(), Ok(Some(_)))
+        && matches!(repo.scan_folders(), Ok(Some(scanned)) if seen(&scanned))
+}
+
 fn scan_outcome(ok: bool) -> LibraryEvent {
     if ok {
         LibraryEvent::ScanSucceeded

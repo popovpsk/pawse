@@ -150,7 +150,15 @@ pub fn reconcile_sources(cx: &mut App) {
     let servers = remote_servers(cx);
     let services = cx.global::<Services>();
     let reconciled = services.library.reconcile_remote(&servers);
+    let queue = services.playback_queue.borrow().tracks_vec();
+    let orphans = crate::remote_sync::orphaned_tracks(
+        &*services.library.repo(),
+        &reconciled,
+        cx.global::<SettingsStore>().music_folders(),
+        &queue,
+    );
     services.remote_media.set_servers(reconciled.configs);
+    crate::services::drop_from_restored_queue(&orphans, cx);
 }
 
 #[derive(Default)]

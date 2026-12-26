@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::error::Result;
 use crate::models::{
@@ -181,6 +181,7 @@ pub trait LibraryRepository: Send + Sync {
     fn has_media_under(&self, root: &str) -> Result<bool>;
     fn has_unplaced_media(&self) -> Result<bool>;
     fn sources(&self) -> Result<Vec<SourceSummary>>;
+    fn source_enabled(&self, source_id: i64) -> Result<bool>;
     fn reconcile_remote_sources(&self, kind: &str, sources: &[RemoteSource]) -> Result<bool>;
     fn set_source_available(&self, source_id: i64, available: bool) -> Result<bool>;
     fn remote_cover_hashes(&self, source_id: i64) -> Result<HashMap<String, String>>;
@@ -196,12 +197,19 @@ pub trait LibraryRepository: Send + Sync {
         covers: &[RemoteCover],
         songs: &[RemoteSongCover],
     ) -> Result<bool>;
+    fn try_apply_remote_covers(
+        &self,
+        source_id: i64,
+        covers: &[RemoteCover],
+        songs: &[RemoteSongCover],
+    ) -> Result<bool>;
     fn has_unshown_remote_covers(&self, source_id: i64) -> Result<bool>;
     fn items_for_remote_keys(&self, source_id: i64, keys: &[String]) -> Result<Vec<i64>>;
     fn items_by_remote_key(&self, source_id: i64, keys: &[String]) -> Result<HashMap<String, i64>>;
     fn remote_key_for_item(&self, source_id: i64, item_id: i64) -> Result<Option<String>>;
     fn remote_file_sizes(&self, source_id: i64, keys: &[String]) -> Result<HashMap<String, i64>>;
     fn playback_locators(&self, item_id: i64) -> Result<Vec<(String, i64)>>;
+    fn items_in_enabled_sources(&self, item_ids: &[i64]) -> Result<HashSet<i64>>;
     fn invalidate_scan_fingerprint(&self) -> Result<()>;
     fn refresh_item_snapshots(&self) -> Result<()>;
 

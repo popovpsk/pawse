@@ -259,6 +259,24 @@ impl PlaybackQueue {
         });
     }
 
+    pub fn drop_tracks(&mut self, gone: &HashSet<i64>) {
+        let stays = |track: &Rc<Track>| !gone.contains(&track.id);
+        let current = self
+            .current_index
+            .map(|index| self.tracks.iter().take(index).filter(|t| stays(t)).count());
+        self.tracks.retain(stays);
+        if self.tracks.is_empty() {
+            self.clear();
+            return;
+        }
+        if let Some(original) = self.original_order.as_mut() {
+            original.retain(stays);
+        }
+        self.mixed.retain(|id| !gone.contains(id));
+        self.current_index = current.map(|index| index.min(self.tracks.len() - 1));
+        self.note_current();
+    }
+
     pub fn len(&self) -> usize {
         self.tracks.len()
     }
@@ -995,6 +1013,57 @@ mod tests {
         q.set_shuffle(false);
         let ids: Vec<i64> = q.tracks_vec().iter().map(|t| t.id).collect();
         assert_eq!(ids, (200..206).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn dropping_tracks_hands_the_current_place_to_the_nearest_one_that_stays() {
+        let queue = |current: Option<usize>| {
+            let mut q = PlaybackQueue::new();
+            q.set_tracks_with_source(sample_tracks(6), QueueSource::Playlist(3));
+            q.current_index = current;
+            q
+        };
+        for (current, gone, left, now) in [
+            (Some(3), vec![0, 4], vec![1, 2, 3, 5], Some(3)),
+            (Some(3), vec![0, 3, 4], vec![1, 2, 5], Some(5)),
+            (Some(0), vec![0, 1], vec![2, 3, 4, 5], Some(2)),
+            (Some(4), vec![4, 5], vec![0, 1, 2, 3], Some(3)),
+            (Some(5), vec![1, 5], vec![0, 2, 3, 4], Some(4)),
+            (None, vec![1], vec![0, 2, 3, 4, 5], None),
+        ] {
+            let mut q = queue(current);
+            q.drop_tracks(&HashSet::from_iter(gone.iter().copied()));
+            assert_eq!(ids(&q), left, "{current:?} {gone:?}");
+            assert_eq!(q.current_track().map(|t| t.id), now, "{current:?} {gone:?}");
+            assert_eq!(q.source(), QueueSource::Playlist(3));
+        }
+    }
+
+    #[test]
+    fn dropping_every_track_leaves_a_new_queue() {
+        let mut q = PlaybackQueue::new();
+        q.set_tracks_with_source(sample_tracks(3), QueueSource::Playlist(3));
+        q.play_track_at(1);
+        q.append_track(track(7, "/p/7.flac"), false);
+        q.drop_tracks(&HashSet::from([0, 1, 2, 7]));
+        assert!(q.is_empty() && !q.is_custom());
+        assert_eq!(q.current_index(), None);
+        assert_eq!(q.source(), QueueSource::Unknown);
+    }
+
+    #[test]
+    fn dropped_tracks_leave_the_order_under_shuffle_and_the_mix() {
+        let mut q = PlaybackQueue::new();
+        q.set_tracks(sample_tracks(8));
+        q.play_track_at(2);
+        q.set_shuffle(true);
+        q.mixed.extend([1, 5]);
+        q.drop_tracks(&HashSet::from([1, 6]));
+        assert_eq!(q.current_track().map(|t| t.id), Some(2));
+        assert_eq!(q.mixed, HashSet::from([5]));
+        q.set_shuffle(false);
+        assert_eq!(ids(&q), vec![0, 2, 3, 4, 5, 7]);
+        assert_eq!(q.current_index(), Some(1));
     }
 
     #[test]

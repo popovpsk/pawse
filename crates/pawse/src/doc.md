@@ -403,6 +403,16 @@ Integrations:
 - After a rescan (`CatalogChanged`) entries are re-matched by (path, cue offset), not id
   (`remap_to_fresh_tracks`); the current track survives a vanished file, an empty result
   is ignored. Likes are patched in place in both orders.
+- By that rule a queue wholly from a removed server stays for the session, and it should: a
+  server added back (one way to change its password) gets its old source id, and the queue
+  works again. The next launch drops what is left of a removed server: `reconcile_sources`
+  asks `remote_sync::orphaned_tracks` before `restore_engine_state` loads the current track;
+  the next track that stays, or the last one, takes a dropped current one's place, from its
+  start. Kept: a track whose item has a copy in another enabled source, offline or not
+  (playback goes by item, not by the stored path); everything while a copy may still turn up,
+  that is while a configured server has no tracks yet or no scan has finished since the
+  sources last changed with every configured folder online (`folders_scanned`); everything
+  after a reconcile that failed.
 - Saved on track changes and queue edits, and at quit with the position. `heard` and
   `mixed` are not saved.
 
@@ -1010,13 +1020,19 @@ Integrations:
   art meanwhile. A key that gave no usable picture is asked again every sync.
 - Every `COVER_BATCH` answered keys are stored and their pictures dropped from memory; only
   keys and hashes grow with the library. A batch leaves its keys in `remote_tracks`, so a
-  sync after an interruption asks only for the rest. The rescan
-  still comes once, at the end; covers of an interrupted phase are shown by the next
-  sync, which counts `has_unshown_remote_covers` as a change. A batch does not drop the
+  sync after an interruption asks only for the rest. An unfilled batch is stored every
+  `COVER_STORE_EVERY`, or closing the app would lose all of a small or slow server's covers.
+  That store never waits for the database (`try_apply_remote_covers`): the batch stays in
+  memory instead, because the downloads would stand still for a scan's whole `finish`.
+- The rescan still comes once, at the end; covers of an interrupted phase are shown by the
+  next sync, which counts `has_unshown_remote_covers` as a change. A batch does not drop the
   scan fingerprint: every window activation during a long phase would rescan everything.
-- A batch that cannot be stored ends the phase, as does a server removed meanwhile
-  (checked before each batch). It retries longer than a listing (`COVER_APPLY_ATTEMPTS`):
-  the rescan started before the covers holds the write lock for its whole `finish`.
+- A full or last batch that cannot be stored ends the phase. It retries longer than a listing
+  (`COVER_APPLY_ATTEMPTS`): the rescan started before the covers holds the write lock for
+  its whole `finish`.
+- A server removed meanwhile ends the phase too, checked every `COVER_REMOVAL_CHECK_EVERY`
+  even while the server is silent: the next server in the queue waits for it. The check is
+  `source_enabled`, not `sources()`, which counts every binding on the UI's connection.
 - `fetch_covers`: `cover-fetch` threads only wait on the network (`cover_art` at the
   large thumbnail size, so the server scales it); hashing and thumbnailing stay on the
   sync thread, which sends `RemoteSyncProgress` about once a second. Eight

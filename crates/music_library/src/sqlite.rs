@@ -3554,6 +3554,15 @@ impl LibraryRepository for SqliteLibrary {
             .map_err(LibraryError::Database)
     }
 
+    fn source_enabled(&self, source_id: i64) -> Result<bool> {
+        let conn = self.conn.lock().unwrap();
+        let enabled = conn
+            .prepare_cached("SELECT enabled FROM sources WHERE id = ?1")?
+            .query_row([source_id], |row| row.get(0))
+            .optional()?;
+        Ok(enabled.unwrap_or(false))
+    }
+
     fn reconcile_remote_sources(&self, kind: &str, sources: &[RemoteSource]) -> Result<bool> {
         let wanted: std::collections::BTreeSet<(String, String)> = sources
             .iter()
@@ -3653,6 +3662,17 @@ impl LibraryRepository for SqliteLibrary {
         songs: &[RemoteSongCover],
     ) -> Result<bool> {
         let mut conn = open_background(&self.db_path)?;
+        apply_remote_covers(&mut conn, source_id, covers, songs)
+    }
+
+    fn try_apply_remote_covers(
+        &self,
+        source_id: i64,
+        covers: &[RemoteCover],
+        songs: &[RemoteSongCover],
+    ) -> Result<bool> {
+        let mut conn = open_background(&self.db_path)?;
+        conn.busy_timeout(std::time::Duration::ZERO)?;
         apply_remote_covers(&mut conn, source_id, covers, songs)
     }
 
@@ -3766,6 +3786,21 @@ impl LibraryRepository for SqliteLibrary {
             ))
         })?;
         rows.collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(LibraryError::Database)
+    }
+
+    fn items_in_enabled_sources(&self, item_ids: &[i64]) -> Result<HashSet<i64>> {
+        if item_ids.is_empty() {
+            return Ok(HashSet::new());
+        }
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT DISTINCT b.item_id FROM media_bindings b JOIN sources s ON s.id = b.source_id \
+             WHERE b.item_id IN (SELECT value FROM json_each(?1)) \
+             AND b.present = 1 AND s.enabled = 1",
+        )?;
+        let rows = stmt.query_map([json_ids(item_ids)], |row| row.get(0))?;
+        rows.collect::<std::result::Result<HashSet<_>, _>>()
             .map_err(LibraryError::Database)
     }
 

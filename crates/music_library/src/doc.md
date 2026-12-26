@@ -67,6 +67,7 @@ scrobble engine (`scrobble/src/doc.md`); running the sound analysis
   waits instead of failing. Connections of a scan, a listing and a cover batch
   (`open_background`) wait `BACKGROUND_BUSY_TIMEOUT` for each other: nobody is blocked on
   them, and giving up throws the whole scan, listing or batch away.
+  `try_apply_remote_covers` does not wait at all: its caller keeps the batch and asks again.
 - A writer that reads before it writes uses `BEGIN IMMEDIATE`: a deferred transaction
   that has read fails at once when it writes while another connection holds the lock or
   has committed since: the busy timeout does not apply to it. Any new read-then-write
@@ -213,6 +214,7 @@ Nothing here depends on the kind beyond `'local'` versus not.
   piece file-matches the local cue track by `(size, offset)`.
 - `playback_locators(item)` lists where an item can play now, local first; the catalog
   row names only one, so playback falls back when its file vanished.
+  `items_in_enabled_sources` asks the same of many items and counts offline sources too.
 
 ## Stable album and artist ids
 

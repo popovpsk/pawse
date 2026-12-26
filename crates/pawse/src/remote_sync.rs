@@ -1,9 +1,13 @@
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
 
 use music_library::{
     LibraryRepository, RemoteCover, RemoteSong, RemoteSongCover, RemoteSource, RemoteSyncReport,
+    SourceSummary, Track,
 };
 
 use crate::servers::{
@@ -64,13 +68,49 @@ pub fn source_ids(repo: &dyn LibraryRepository) -> HashMap<String, i64> {
         .collect()
 }
 
-fn is_enabled(repo: &dyn LibraryRepository, source_id: i64) -> bool {
-    match repo.sources() {
-        Ok(sources) => sources
-            .iter()
-            .any(|source| source.id == source_id && source.enabled),
-        Err(_) => true,
+pub fn orphaned_tracks(
+    repo: &dyn LibraryRepository,
+    reconciled: &Reconciled,
+    folders: &[PathBuf],
+    tracks: &[Rc<Track>],
+) -> HashSet<i64> {
+    if reconciled.failed {
+        return HashSet::new();
     }
+    let removed: Vec<i64> = tracks
+        .iter()
+        .filter(|track| {
+            track
+                .remote()
+                .is_some_and(|remote| !reconciled.configs.contains_key(&remote.source_id))
+        })
+        .map(|track| track.id)
+        .collect();
+    let listed = |source: &SourceSummary| {
+        source.track_count > 0 || !reconciled.configs.contains_key(&source.id)
+    };
+    if removed.is_empty()
+        || !crate::library_service::folders_scanned(repo, folders)
+        || !repo
+            .sources()
+            .is_ok_and(|sources| sources.iter().all(listed))
+    {
+        return HashSet::new();
+    }
+    match repo.items_in_enabled_sources(&removed) {
+        Ok(elsewhere) => removed
+            .into_iter()
+            .filter(|id| !elsewhere.contains(id))
+            .collect(),
+        Err(e) => {
+            log::warn!("Looking for tracks of removed servers failed: {e}");
+            HashSet::new()
+        }
+    }
+}
+
+fn is_enabled(repo: &dyn LibraryRepository, source_id: i64) -> bool {
+    repo.source_enabled(source_id).unwrap_or(true)
 }
 
 fn has_unshown_covers(repo: &dyn LibraryRepository, source_id: i64) -> bool {
@@ -97,11 +137,29 @@ pub fn offline_servers(
 
 const APPLY_ATTEMPTS: usize = 4;
 const COVER_APPLY_ATTEMPTS: usize = 20;
-const APPLY_RETRY: std::time::Duration = std::time::Duration::from_secs(2);
+const APPLY_RETRY: Duration = Duration::from_secs(2);
 const COVER_FETCHERS: usize = 4;
 const COVER_BATCH: usize = 2_000;
-const COVER_PROGRESS_EVERY: std::time::Duration = std::time::Duration::from_secs(1);
+const COVER_STORE_EVERY: Duration = Duration::from_secs(10);
+const COVER_REMOVAL_CHECK_EVERY: Duration = Duration::from_secs(1);
+const COVER_PROGRESS_EVERY: Duration = Duration::from_secs(1);
 const COVER_UNREACHABLE_LIMIT: usize = 8;
+
+struct CoverPace {
+    batch: usize,
+    store_every: Duration,
+    check_every: Duration,
+}
+
+impl Default for CoverPace {
+    fn default() -> Self {
+        Self {
+            batch: COVER_BATCH,
+            store_every: COVER_STORE_EVERY,
+            check_every: COVER_REMOVAL_CHECK_EVERY,
+        }
+    }
+}
 
 enum Failure {
     Source(RemoteError),
@@ -415,13 +473,13 @@ pub fn fetch_covers(
     work: CoverWork,
     progress: &dyn Fn(usize, usize),
 ) -> bool {
-    fetch_covers_by(repo, work, COVER_BATCH, progress)
+    fetch_covers_by(repo, work, CoverPace::default(), progress)
 }
 
 fn fetch_covers_by(
     repo: &dyn LibraryRepository,
     work: CoverWork,
-    batch_size: usize,
+    pace: CoverPace,
     progress: &dyn Fn(usize, usize),
 ) -> bool {
     let CoverWork {
@@ -463,8 +521,40 @@ fn fetch_covers_by(
         let mut thumbnailed: HashSet<String> = HashSet::new();
         let mut done = 0usize;
         let mut unreachable = 0usize;
-        let mut reported = std::time::Instant::now();
-        for (place, result) in rx.iter() {
+        let mut reported = Instant::now();
+        let mut checked = Instant::now();
+        let mut last_store = Instant::now();
+        loop {
+            if checked.elapsed() >= pace.check_every {
+                checked = Instant::now();
+                if !is_enabled(repo, source_id) {
+                    break;
+                }
+            }
+            if batch.keys >= pace.batch {
+                match std::mem::take(&mut batch).store(repo, source_id) {
+                    Some(stored) => changed |= stored,
+                    None => break,
+                }
+                last_store = Instant::now();
+            } else if batch.keys > 0 && last_store.elapsed() >= pace.store_every {
+                match repo.try_apply_remote_covers(source_id, &batch.covers, &batch.songs) {
+                    Ok(stored) => {
+                        changed |= stored;
+                        batch = CoverBatch::default();
+                    }
+                    Err(e) => log::debug!(
+                        "Server source {source_id}: {} fetched covers stay in memory for now: {e}",
+                        batch.keys
+                    ),
+                }
+                last_store = Instant::now();
+            }
+            let (place, result) = match rx.recv_timeout(pace.check_every) {
+                Ok(answer) => answer,
+                Err(flume::RecvTimeoutError::Timeout) => continue,
+                Err(flume::RecvTimeoutError::Disconnected) => break,
+            };
             done += 1;
             let key = &wanted[place].key;
             let hash = match result {
@@ -520,14 +610,8 @@ fn fetch_covers_by(
                 }
             };
             batch.add(&wanted[place], hash);
-            if batch.keys >= batch_size {
-                match std::mem::take(&mut batch).store(repo, source_id) {
-                    Some(stored) => changed |= stored,
-                    None => break,
-                }
-            }
             if reported.elapsed() >= COVER_PROGRESS_EVERY {
-                reported = std::time::Instant::now();
+                reported = Instant::now();
                 progress(done, total);
             }
         }
@@ -1029,7 +1113,11 @@ mod tests {
         let (source_id, config) = subsonic_source(&repo, &url);
         let covers = sync_server(&repo, source_id, &config).covers.unwrap();
         scan_local(&repo, vec![]);
-        assert!(fetch_covers_by(&repo, covers, 10, &|_, _| {}));
+        let pace = CoverPace {
+            batch: 10,
+            ..Default::default()
+        };
+        assert!(fetch_covers_by(&repo, covers, pace, &|_, _| {}));
         let kept = repo.remote_cover_hashes(source_id).unwrap().len();
         assert!((10..=25).contains(&kept));
 
@@ -1065,10 +1153,203 @@ mod tests {
         );
         let (source_id, config) = subsonic_source(&repo, &url);
         let covers = sync_server(&*repo, source_id, &config).covers.unwrap();
-        assert!(!fetch_covers_by(&*repo, covers, 10, &|_, _| {}));
+        let pace = CoverPace {
+            batch: 10,
+            ..Default::default()
+        };
+        assert!(!fetch_covers_by(&*repo, covers, pace, &|_, _| {}));
         assert!(requests.load(Ordering::Relaxed) < 100);
         let kept = repo.remote_cover_hashes(source_id).unwrap().len();
         assert!((20..=50).contains(&kept) && kept.is_multiple_of(10));
+    }
+
+    #[test]
+    fn a_removed_server_is_noticed_long_before_its_batch_fills_up() {
+        let repo = Arc::new(temp_db("cover-removed-early"));
+        let requests = Arc::new(AtomicUsize::new(0));
+        let (counted, library) = (requests.clone(), repo.clone());
+        let url = subsonic_stub(
+            || {
+                (0..200)
+                    .map(|n| song_json(&format!("s{n}"), &format!("mf-{n}")))
+                    .collect()
+            },
+            move |id| {
+                match counted.fetch_add(1, Ordering::Relaxed) {
+                    20 => {
+                        while !source_ids(&*library).is_empty() {
+                            reconcile(&*library, &[]);
+                        }
+                    }
+                    n if n > 20 => std::thread::sleep(Duration::from_millis(20)),
+                    _ => {}
+                }
+                let seed: u8 = id.trim_start_matches("mf-").parse().unwrap();
+                ("200 OK", "image/jpeg", jpeg(seed))
+            },
+        );
+        let (source_id, config) = subsonic_source(&repo, &url);
+        let covers = sync_server(&*repo, source_id, &config).covers.unwrap();
+        let pace = CoverPace {
+            check_every: Duration::from_millis(20),
+            ..Default::default()
+        };
+        assert!(!fetch_covers_by(&*repo, covers, pace, &|_, _| {}));
+        assert!(requests.load(Ordering::Relaxed) < 100);
+        assert!(repo.remote_cover_hashes(source_id).unwrap().is_empty());
+    }
+
+    #[test]
+    fn covers_of_a_slow_server_are_stored_before_their_batch_fills_up() {
+        let repo = Arc::new(temp_db("cover-slow"));
+        let requests = AtomicUsize::new(0);
+        let most = Arc::new(AtomicUsize::new(0));
+        let (seen, library) = (most.clone(), repo.clone());
+        let deadline = Instant::now() + Duration::from_secs(8);
+        let url = subsonic_stub(
+            || {
+                (0..40)
+                    .map(|n| song_json(&format!("s{n}"), &format!("mf-{n}")))
+                    .collect()
+            },
+            move |id| {
+                let silent = requests.fetch_add(1, Ordering::Relaxed) >= 20;
+                while silent && seen.load(Ordering::Relaxed) == 0 && Instant::now() < deadline {
+                    std::thread::sleep(Duration::from_millis(5));
+                    for source_id in source_ids(&*library).into_values() {
+                        let stored = library.remote_cover_hashes(source_id).unwrap().len();
+                        seen.fetch_max(stored, Ordering::Relaxed);
+                    }
+                }
+                let seed: u8 = id.trim_start_matches("mf-").parse().unwrap();
+                ("200 OK", "image/jpeg", jpeg(seed))
+            },
+        );
+        let (source_id, config) = subsonic_source(&repo, &url);
+        let covers = sync_server(&*repo, source_id, &config).covers.unwrap();
+        let pace = CoverPace {
+            store_every: Duration::from_millis(40),
+            check_every: Duration::from_millis(10),
+            ..Default::default()
+        };
+        assert!(fetch_covers_by(&*repo, covers, pace, &|_, _| {}));
+        assert!((1..40).contains(&most.load(Ordering::Relaxed)));
+        assert_eq!(repo.remote_cover_hashes(source_id).unwrap().len(), 40);
+    }
+
+    #[test]
+    fn a_scan_that_holds_the_database_does_not_hold_the_downloads() {
+        let repo = temp_db("cover-busy");
+        let requests = Arc::new(AtomicUsize::new(0));
+        let counted = requests.clone();
+        let url = subsonic_stub(
+            || {
+                (0..60)
+                    .map(|n| song_json(&format!("s{n}"), &format!("mf-{n}")))
+                    .collect()
+            },
+            move |id| {
+                std::thread::sleep(Duration::from_millis(5));
+                counted.fetch_add(1, Ordering::Relaxed);
+                let seed: u8 = id.trim_start_matches("mf-").parse().unwrap();
+                ("200 OK", "image/jpeg", jpeg(seed))
+            },
+        );
+        let (source_id, config) = subsonic_source(&repo, &url);
+        let covers = sync_server(&repo, source_id, &config).covers.unwrap();
+        let pace = CoverPace {
+            store_every: Duration::from_millis(20),
+            ..Default::default()
+        };
+        let mut scan = repo.open_scan_session().unwrap();
+        scan.clear().unwrap();
+        std::thread::scope(|scope| {
+            let phase = scope.spawn(|| fetch_covers_by(&repo, covers, pace, &|_, _| {}));
+            let deadline = Instant::now() + Duration::from_secs(8);
+            while requests.load(Ordering::Relaxed) < 60 && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let asked_meanwhile = requests.load(Ordering::Relaxed);
+            scan.finish().unwrap();
+            assert!(phase.join().unwrap());
+            assert_eq!(asked_meanwhile, 60);
+        });
+        assert_eq!(repo.remote_cover_hashes(source_id).unwrap().len(), 60);
+    }
+
+    #[test]
+    fn only_tracks_with_no_copy_left_are_orphans_of_a_removed_server() {
+        let repo = temp_db("orphans");
+        repo.reconcile_local_sources(&[LocalFolder {
+            path: "/music".into(),
+            available: true,
+        }])
+        .unwrap();
+        let servers = vec![server("http://old"), server("http://new")];
+        reconcile(&repo, &servers);
+        let ids = source_ids(&repo);
+        let (old, new) = (ids[&servers[0].key()], ids[&servers[1].key()]);
+        let song = |key: &str, title: &str| RemoteSong {
+            key: key.into(),
+            title: title.into(),
+            artist: Some("Artist".into()),
+            album: Some("Album".into()),
+            duration_ms: Some(180_000),
+            suffix: Some("mp3".into()),
+            ..Default::default()
+        };
+        let on_old = [
+            song("gone", "Gone"),
+            song("moved", "Moved"),
+            song("disk", "Local Too"),
+        ];
+        let on_new = [song("n1", "Moved"), song("n2", "Not listed now")];
+        repo.apply_remote_listing(old, &on_old).unwrap();
+        repo.apply_remote_listing(new, &on_new).unwrap();
+        scan_local(&repo, vec![]);
+        let queue: Vec<Rc<Track>> = repo
+            .all_tracks()
+            .unwrap()
+            .into_iter()
+            .map(Rc::new)
+            .collect();
+        let queued = |key: &str| {
+            let path = music_library::remote::locator(old, key, "mp3");
+            queue.iter().find(|track| track.path == path).unwrap().id
+        };
+        assert_eq!(queue.len(), 4);
+        repo.apply_remote_listing(new, &on_new[..1]).unwrap();
+        scan_local(&repo, vec![local_track()]);
+        repo.set_source_available(new, false).unwrap();
+
+        let music = [PathBuf::from("/music")];
+        let orphans = |reconciled: &Reconciled, folders: &[PathBuf]| {
+            orphaned_tracks(&repo, reconciled, folders, &queue)
+        };
+        let scanned = |folders: &str| repo.set_scan_meta("fingerprint", folders).unwrap();
+        let gone = HashSet::from([queued("gone")]);
+
+        let both = reconcile(&repo, &servers);
+        scanned("/music");
+        assert!(orphans(&both, &music).is_empty());
+
+        let moving = [servers[1].clone(), server("http://moved")];
+        let awaited = reconcile(&repo, &moving);
+        scanned("/music");
+        assert!(orphans(&awaited, &music).is_empty());
+
+        let mut left = reconcile(&repo, &servers[1..]);
+        assert!(orphans(&left, &music).is_empty());
+        scanned("?/music");
+        assert!(orphans(&left, &music).is_empty());
+        scanned("/music");
+        assert_eq!(orphans(&left, &music), gone);
+        let added = ["/music", "/music/new"].map(PathBuf::from);
+        assert!(orphans(&left, &added).is_empty());
+        scanned("/music\n/music/new");
+        assert_eq!(orphans(&left, &added), gone);
+        left.failed = true;
+        assert!(orphans(&left, &added).is_empty());
     }
 
     #[test]

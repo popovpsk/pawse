@@ -1,5 +1,6 @@
 use std::{
     cell::RefCell,
+    collections::HashSet,
     io::Read,
     rc::Rc,
     sync::{
@@ -462,8 +463,30 @@ fn remap_queue_after_rescan(cx: &mut App) {
     save_playback(cx);
 }
 
+pub fn drop_from_restored_queue(gone: &HashSet<i64>, cx: &mut App) {
+    if gone.is_empty() {
+        return;
+    }
+    let restored = current_track_id(cx);
+    let services = cx.global::<Services>();
+    services.playback_queue.borrow_mut().drop_tracks(gone);
+    let mut state = services.snapshot_playback();
+    if current_track_id(cx) == restored {
+        state.position_ms = cx
+            .global::<crate::settings_store::SettingsStore>()
+            .playback()
+            .position_ms;
+    }
+    store_playback(state, cx);
+    publish_remote_state(cx);
+}
+
 pub fn save_playback(cx: &mut App) {
     let state = cx.global::<Services>().snapshot_playback();
+    store_playback(state, cx);
+}
+
+fn store_playback(state: crate::settings_store::PlaybackState, cx: &mut App) {
     if let Err(e) = cx
         .global_mut::<crate::settings_store::SettingsStore>()
         .set_playback(state)
