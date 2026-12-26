@@ -55,9 +55,9 @@ Playback and now playing:
   `play_button.rs`, `prev_button.rs`, `next_button.rs`, `shuffle_button.rs`,
   `repeat_button.rs` — the transport buttons.
 - `cover_mode_view.rs` — fullscreen cover. `cover_backdrop.rs` — blurred cover behind the
-  window, translucent chrome colors. `cover_volume.rs` / `volume.rs` — popup (cover mode,
-  narrow footer, mini player with `fit_window`: deferred, kept inside the window) / footer
-  volume.
+  window, translucent chrome colors, the see-through window. `cover_volume.rs` /
+  `volume.rs` — popup (cover mode, narrow footer, mini player with `fit_window`: deferred,
+  kept inside the window) / footer volume.
 - `audio_settings.rs` — header output controls; `bit_perfect_info.rs` — their tooltip and
   dialog. `pipewire_alsa_gate.rs` — Linux window shown instead of the app.
 
@@ -727,9 +727,29 @@ Integrations:
   interface-opacity setting. `MainView::render` publishes the backdrop's presence
   (`set_active`) because popovers cannot be handed the flag, and its release clears it
   so the mini player's popups do not take a closed window's veil; `veil_factor` is `None`
-  without a backdrop. Every new popover or dropdown must use
-  `popover_bg(color, veil_factor(cx))`, which never drops below `POPOVER_MIN_OPACITY`: a
-  list of devices or playlists must stay readable.
+  without a backdrop and without the see-through window. Every new popover or dropdown
+  must use `popover_bg(color, veil_factor(cx))`, which never drops below
+  `POPOVER_MIN_OPACITY`: a list of devices or playlists must stay readable.
+- See-through window (`window_blur`, the Desktop choice of Blurred background, only where
+  `WINDOW_BLUR_AVAILABLE`): the main window gets the OS blur behind it
+  (`WindowBackgroundAppearance::Blurred`) and works with any theme. The blur strength is
+  the OS's. It shows on every screen, Cover view included. The choice excludes the others:
+  with it on `SettingsStore::blur_background` answers `Off`, so no cover backdrop is ever
+  painted over the glass, and choosing a cover mode clears it. It is stored as its own
+  flag, not as a `BlurBackground` variant: an older version would fail to parse an unknown
+  variant and reset all settings. The appearance changes only with the setting: a window
+  that is not opaque loses subpixel text on Windows, so it stays `Opaque` while the
+  setting is off. `chrome_bg` and `panel_bg` take `window_blur_opacity`, denser than over
+  a cover because anything can be behind the window, and never fully clear or opaque. It
+  is a setting of its own: with one slider for both, a window dense enough to read hides
+  the cover blur. The tint must never add up from two layers, or that spot is darker: the
+  middle paints `panel_bg` for the content and the side panels together (the panels paint
+  their own only over a cover in cover mode, where the middle is bare). For the same
+  reason `clear_root` takes away the theme background gpui-component's `Root` fills the
+  window with. In native fullscreen nothing is behind the window and the surfaces are
+  opaque. With macOS Reduce Transparency on, `window_blur` is false whatever the setting:
+  gpui strips the solid fill AppKit puts there instead of the blur, and what is behind
+  would show sharp. It is read again on window activation.
 - Full screen (cover mode with the chrome hidden) is decided once per render by
   `main_view::stage::Stage` (`main_view/doc.md`): over a backdrop the title bar has no
   background (without one it takes the content background); the lyrics panel has none
@@ -1533,6 +1553,10 @@ Owner's calls; ask before changing.
   a move over the cover area, not over the lyrics or queue panels or the title bar; once
   shown, a move anywhere keeps them, so the lyrics tabs and traffic lights can be
   reached.
+- The see-through window is opt-in and not a theme: the default look is the same for
+  everyone and any theme can have it. It is one of the Blurred background choices, not a
+  switch next to them: as two settings they competed for the same background. Only the
+  sliders of the chosen mode are shown.
 - No `App::reduce_motion` guard on the cover colour crossfade or the backdrop crossfade
   (`cover_skin/doc.md`, Decisions); the cover-mode controls slide does honour it.
 - Double counting of server plays is the user's call: a server that forwards plays to

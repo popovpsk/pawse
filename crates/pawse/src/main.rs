@@ -177,10 +177,18 @@ fn open_main_window(
         restore_engine_state(cx);
     }
     let mut options = build_window_options(cx);
+    let window_blur = cover_backdrop::window_blur(cx);
+    if window_blur {
+        options.window_background = WindowBackgroundAppearance::Blurred;
+    }
     crate::window_placement::restore(&mut options, crate::window_placement::Slot::Main, cx);
     cx.open_window(options, move |window, cx| {
         let view = cx.new(|cx| MainView::new(window, cx));
-        let root = cx.new(|cx| Root::new(view, window, cx));
+        let root = cx.new(|cx| {
+            let mut root = Root::new(view, window, cx);
+            cover_backdrop::clear_root(&mut root, window_blur);
+            root
+        });
         if run_startup_tasks {
             window.on_next_frame(|_window, cx| {
                 let folders = cx

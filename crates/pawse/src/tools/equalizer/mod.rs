@@ -550,6 +550,8 @@ impl EqualizerView {
                     .top(relative(graph::y_of(db)))
                     .mr(px(6.))
                     .mt(px(-8.))
+                    .w(px(graph::LEFT - 6.))
+                    .text_right()
                     .text_xs()
                     .text_color(muted)
                     .child(label),

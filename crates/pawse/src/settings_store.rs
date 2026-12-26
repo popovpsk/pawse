@@ -162,6 +162,14 @@ fn default_blur_interface_opacity() -> f32 {
     BLUR_INTERFACE_OPACITY_DEFAULT
 }
 
+pub const WINDOW_BLUR_OPACITY_MIN: f32 = 50.;
+pub const WINDOW_BLUR_OPACITY_MAX: f32 = 95.;
+pub const WINDOW_BLUR_OPACITY_DEFAULT: f32 = 75.;
+
+fn default_window_blur_opacity() -> f32 {
+    WINDOW_BLUR_OPACITY_DEFAULT
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum RepeatModePersist {
@@ -636,6 +644,10 @@ pub struct UserSettings {
     #[serde(default = "default_blur_interface_opacity")]
     pub blur_interface_opacity: f32,
     #[serde(default)]
+    pub window_blur: bool,
+    #[serde(default = "default_window_blur_opacity")]
+    pub window_blur_opacity: f32,
+    #[serde(default)]
     pub queue_deduplication: bool,
     #[serde(default)]
     pub tag_editor_enabled: bool,
@@ -789,6 +801,8 @@ impl Default for UserSettings {
             blur_background: BlurBackground::default(),
             blur_intensity: BLUR_INTENSITY_DEFAULT,
             blur_interface_opacity: BLUR_INTERFACE_OPACITY_DEFAULT,
+            window_blur: false,
+            window_blur_opacity: WINDOW_BLUR_OPACITY_DEFAULT,
             queue_deduplication: false,
             tag_editor_enabled: false,
             similar_tracks_enabled: false,
@@ -1864,11 +1878,16 @@ impl SettingsStore {
     }
 
     pub fn blur_background(&self) -> BlurBackground {
-        self.settings.blur_background
+        if self.settings.window_blur {
+            BlurBackground::Off
+        } else {
+            self.settings.blur_background
+        }
     }
 
     pub fn set_blur_background(&mut self, mode: BlurBackground) -> anyhow::Result<()> {
         self.settings.blur_background = mode;
+        self.settings.window_blur = false;
         self.save()
     }
 
@@ -1892,6 +1911,27 @@ impl SettingsStore {
     pub fn set_blur_interface_opacity(&mut self, value: f32) -> anyhow::Result<()> {
         self.settings.blur_interface_opacity =
             value.clamp(BLUR_INTERFACE_OPACITY_MIN, BLUR_INTERFACE_OPACITY_MAX);
+        self.save()
+    }
+
+    pub fn window_blur(&self) -> bool {
+        self.settings.window_blur
+    }
+
+    pub fn set_window_blur(&mut self) -> anyhow::Result<()> {
+        self.settings.window_blur = true;
+        self.save()
+    }
+
+    pub fn window_blur_opacity(&self) -> f32 {
+        self.settings
+            .window_blur_opacity
+            .clamp(WINDOW_BLUR_OPACITY_MIN, WINDOW_BLUR_OPACITY_MAX)
+    }
+
+    pub fn set_window_blur_opacity(&mut self, value: f32) -> anyhow::Result<()> {
+        self.settings.window_blur_opacity =
+            value.clamp(WINDOW_BLUR_OPACITY_MIN, WINDOW_BLUR_OPACITY_MAX);
         self.save()
     }
 
@@ -2441,6 +2481,26 @@ mod tests {
     }
 
     #[test]
+    fn the_window_blur_and_the_cover_blur_are_one_choice() {
+        let path = tmp_settings_path();
+        cleanup(&path);
+        let mut store = SettingsStore::load_from(path.clone());
+        assert!(!store.window_blur());
+
+        store.set_blur_background(BlurBackground::AllViews).unwrap();
+        store.set_window_blur().unwrap();
+        assert!(store.window_blur());
+        assert_eq!(store.blur_background(), BlurBackground::Off);
+
+        store
+            .set_blur_background(BlurBackground::CoverView)
+            .unwrap();
+        assert!(!store.window_blur());
+        assert_eq!(store.blur_background(), BlurBackground::CoverView);
+        cleanup(&path);
+    }
+
+    #[test]
     fn save_then_load_roundtrip() {
         let path = tmp_settings_path();
         let folder_a = PathBuf::from("/Users/test/Music");
@@ -2638,6 +2698,8 @@ mod tests {
             blur_background: BlurBackground::default(),
             blur_intensity: 12.5,
             blur_interface_opacity: 140.,
+            window_blur: true,
+            window_blur_opacity: 60.,
             queue_deduplication: false,
             tag_editor_enabled: false,
             similar_tracks_enabled: false,
@@ -2751,6 +2813,8 @@ mod tests {
         assert_eq!(back.network_cache_gb, 8);
         assert_eq!(back.equalizer, settings.equalizer);
         assert!(back.header_in_title_bar);
+        assert!(back.window_blur);
+        assert_eq!(back.window_blur_opacity, 60.);
         assert!(!back.lyrics_wave);
         assert_eq!(
             back.artists_grouping,

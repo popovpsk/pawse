@@ -6408,6 +6408,7 @@ dependencies = [
  "net_runtime",
  "notify",
  "nucleo-matcher",
+ "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
  "pawse_remote",
  "playlist_file",

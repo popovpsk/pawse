@@ -18,6 +18,7 @@ use gpui_component::{
 
 use ui_components::settings::{SettingField, SettingGroup, SettingItem, SettingPage, Settings};
 
+use crate::cover_backdrop::{WINDOW_BLUR_AVAILABLE, window_blur_chosen};
 use crate::localization::tr;
 use crate::remote_settings::{COUNT_COLUMN, ICON_SIZE, row_colors};
 use crate::services::Services;
@@ -47,6 +48,7 @@ pub struct SettingsSliders {
     pub lyrics: Entity<SliderState>,
     pub blur_intensity: Entity<SliderState>,
     pub blur_interface_opacity: Entity<SliderState>,
+    pub window_blur_opacity: Entity<SliderState>,
 }
 
 /// Build the list of `SettingPage`s for the Settings widget.
@@ -73,14 +75,17 @@ pub fn build_settings_pages(
     cx: &App,
 ) -> SettingsPages {
     let blur_mode = cx.global::<SettingsStore>().blur_background();
+    let desktop = window_blur_chosen(cx);
     let show_hog_button = cx.global::<SettingsStore>().show_hog_button();
     let native_rate_mode = cx.global::<SettingsStore>().native_rate_mode();
     let mut pages = vec![
         SettingPage::new(tr().settings_appearance.clone())
             .group(appearance_group(
                 blur_mode,
+                desktop,
                 sliders.blur_intensity,
                 sliders.blur_interface_opacity,
+                sliders.window_blur_opacity,
             ))
             .group(top_bar_group(show_hog_button, native_rate_mode))
             .group(now_playing_group())
@@ -270,8 +275,10 @@ pub fn remove_folder_and_rescan(path: PathBuf, cx: &mut App) {
 
 fn appearance_group(
     blur_mode: BlurBackground,
+    desktop: bool,
     blur_intensity_slider: Entity<SliderState>,
     blur_interface_opacity_slider: Entity<SliderState>,
+    window_blur_opacity_slider: Entity<SliderState>,
 ) -> SettingGroup {
     let mut group = SettingGroup::new().item(
         SettingItem::new(
@@ -352,47 +359,59 @@ fn appearance_group(
         SettingItem::new(
             tr().blur_background.clone(),
             SettingField::render(|_window, cx: &mut App| {
-                let current = cx.global::<SettingsStore>().blur_background();
+                let desktop = window_blur_chosen(cx);
+                let cover = (!desktop).then(|| cx.global::<SettingsStore>().blur_background());
                 h_flex().items_center().justify_end().child(
                     ButtonGroup::new("blur-background-group")
                         .small()
                         .child(
                             Button::new("blur-off")
                                 .label(tr().blur_background_off.clone())
-                                .selected(current == BlurBackground::Off),
+                                .selected(cover == Some(BlurBackground::Off)),
                         )
                         .child(
                             Button::new("blur-cover")
                                 .label(tr().blur_background_cover.clone())
-                                .selected(current == BlurBackground::CoverView),
+                                .selected(cover == Some(BlurBackground::CoverView)),
                         )
                         .child(
                             Button::new("blur-all")
                                 .label(tr().blur_background_all.clone())
-                                .selected(current == BlurBackground::AllViews),
+                                .selected(cover == Some(BlurBackground::AllViews)),
                         )
+                        .when(WINDOW_BLUR_AVAILABLE, |group| {
+                            group.child(
+                                Button::new("blur-desktop")
+                                    .label(tr().blur_background_desktop.clone())
+                                    .selected(desktop),
+                            )
+                        })
                         .on_click(|clicks: &Vec<usize>, _, cx| {
                             let Some(&ix) = clicks.first() else {
                                 return;
                             };
-                            let mode = match ix {
-                                0 => BlurBackground::Off,
-                                2 => BlurBackground::AllViews,
-                                _ => BlurBackground::CoverView,
+                            let store = cx.global_mut::<SettingsStore>();
+                            let saved = match ix {
+                                0 => store.set_blur_background(BlurBackground::Off),
+                                2 => store.set_blur_background(BlurBackground::AllViews),
+                                3 => store.set_window_blur(),
+                                _ => store.set_blur_background(BlurBackground::CoverView),
                             };
-                            if let Err(e) =
-                                cx.global_mut::<SettingsStore>().set_blur_background(mode)
-                            {
+                            if let Err(e) = saved {
                                 notify_save_error(cx, e);
                             }
                         }),
                 )
             }),
         )
-        .description(tr().blur_background_desc.clone()),
+        .description(if desktop {
+            tr().blur_background_desktop_desc.clone()
+        } else {
+            tr().blur_background_desc.clone()
+        }),
     );
 
-    if blur_mode != BlurBackground::Off {
+    if !desktop && blur_mode != BlurBackground::Off {
         group = group.item(
             SettingItem::new(
                 tr().blur_intensity.clone(),
@@ -418,6 +437,22 @@ fn appearance_group(
                 }),
             )
             .description(tr().blur_interface_opacity_desc.clone()),
+        );
+    }
+
+    if desktop {
+        group = group.item(
+            SettingItem::new(
+                tr().window_blur_opacity.clone(),
+                SettingField::render(move |_window, _cx: &mut App| {
+                    h_flex().items_center().justify_end().child(
+                        div()
+                            .w(px(160.))
+                            .child(Slider::new(&window_blur_opacity_slider)),
+                    )
+                }),
+            )
+            .description(tr().window_blur_opacity_desc.clone()),
         );
     }
 

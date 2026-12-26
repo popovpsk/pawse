@@ -6,6 +6,7 @@ use gpui::{
     App, Context, Div, Global, Hsla, Image, ObjectFit, ParentElement, RenderImage, Styled,
     StyledImage, Subscription, Task, div, ease_in_out, img, linear_color_stop, linear_gradient,
 };
+use gpui_component::Root;
 
 use crate::cover_art_cache::drop_atlas_tile;
 use crate::library_service::LibraryEvent;
@@ -26,6 +27,30 @@ const FIELD_VEIL: f32 = 0.2;
 const POPOVER_VEIL: f32 = 0.85;
 const POPOVER_MIN_OPACITY: f32 = 0.9;
 
+pub const WINDOW_BLUR_AVAILABLE: bool = cfg!(any(target_os = "macos", target_os = "windows"));
+
+pub fn window_blur_chosen(cx: &App) -> bool {
+    WINDOW_BLUR_AVAILABLE && cx.global::<SettingsStore>().window_blur()
+}
+
+pub fn window_blur(cx: &App) -> bool {
+    window_blur_chosen(cx) && !os_reduces_transparency()
+}
+
+#[cfg(target_os = "macos")]
+fn os_reduces_transparency() -> bool {
+    objc2_app_kit::NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceTransparency()
+}
+
+#[cfg(not(target_os = "macos"))]
+fn os_reduces_transparency() -> bool {
+    false
+}
+
+pub fn clear_root(root: &mut Root, on: bool) {
+    root.style().background = on.then(|| gpui::transparent_black().into());
+}
+
 fn blur_enabled(cx: &App) -> bool {
     cx.global::<SettingsStore>().blur_background() != BlurBackground::Off
 }
@@ -35,24 +60,34 @@ fn blur_sigma(cx: &App) -> f32 {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-pub struct Veil {
-    factor: f32,
-    weight: f32,
+pub enum Veil {
+    Cover { factor: f32, weight: f32 },
+    Glass { opacity: f32 },
 }
 
 pub fn veil_factor(cx: &App) -> Option<Veil> {
-    let weight = presence(cx);
-    (weight > 0.).then(|| Veil {
-        factor: cx.global::<SettingsStore>().blur_interface_opacity() / 100.,
+    let Active { weight, glass } = active(cx);
+    let settings = cx.global::<SettingsStore>();
+    if glass {
+        return Some(Veil::Glass {
+            opacity: settings.window_blur_opacity() / 100.,
+        });
+    }
+    (weight > 0.).then(|| Veil::Cover {
+        factor: settings.blur_interface_opacity() / 100.,
         weight,
     })
 }
 
-fn presence(cx: &App) -> f32 {
-    cx.try_global::<Active>().map_or(0., |state| state.0)
+fn active(cx: &App) -> Active {
+    cx.try_global::<Active>().copied().unwrap_or_default()
 }
 
-struct Active(f32);
+#[derive(Clone, Copy, Default, PartialEq)]
+struct Active {
+    weight: f32,
+    glass: bool,
+}
 
 impl Global for Active {}
 
@@ -62,14 +97,11 @@ impl Global for Active {}
 /// the setting, the current view and whether a raster has finished baking — so
 /// it publishes it here for the popovers and dropdowns that float above the
 /// window and cannot be handed the flag through their constructors.
-pub fn set_active(weight: f32, cx: &mut App) {
-    if presence(cx) != weight {
-        cx.set_global(Active(weight));
+pub fn set_active(weight: f32, glass: bool, cx: &mut App) {
+    let state = Active { weight, glass };
+    if active(cx) != state {
+        cx.set_global(state);
     }
-}
-
-pub fn is_active(cx: &App) -> bool {
-    presence(cx) > 0.
 }
 
 pub struct Backdrop {
@@ -314,23 +346,38 @@ pub fn layers(backdrop: Backdrop, background: Hsla) -> Div {
         )))
 }
 
-fn veil_opacity(veil: Veil, share: f32) -> f32 {
-    (1. - veil.weight * (1. - share * veil.factor)).clamp(0., 1.)
+fn cover_opacity(share: f32, factor: f32, weight: f32) -> f32 {
+    (1. - weight * (1. - share * factor)).clamp(0., 1.)
+}
+
+fn surface(color: Hsla, veil: Option<Veil>, share: f32) -> Hsla {
+    match veil {
+        Some(Veil::Cover { factor, weight }) => color.opacity(cover_opacity(share, factor, weight)),
+        Some(Veil::Glass { opacity }) => color.opacity(opacity),
+        None => color,
+    }
+}
+
+fn detail_opacity(veil: Veil, share: f32) -> f32 {
+    match veil {
+        Veil::Cover { factor, weight } => cover_opacity(share, factor, weight),
+        Veil::Glass { .. } => share,
+    }
 }
 
 fn veiled(color: Hsla, veil: Option<Veil>, share: f32) -> Hsla {
     match veil {
-        Some(veil) => color.opacity(veil_opacity(veil, share)),
+        Some(veil) => color.opacity(detail_opacity(veil, share)),
         None => color,
     }
 }
 
 pub fn chrome_bg(color: Hsla, veil: Option<Veil>) -> Hsla {
-    veiled(color, veil, CHROME_VEIL)
+    surface(color, veil, CHROME_VEIL)
 }
 
 pub fn panel_bg(color: Hsla, veil: Option<Veil>) -> Hsla {
-    veiled(color, veil, PANEL_VEIL)
+    surface(color, veil, PANEL_VEIL)
 }
 
 pub fn inset_bg(color: Hsla, veil: Option<Veil>) -> Hsla {
@@ -343,7 +390,7 @@ pub fn field_bg(color: Hsla, veil: Option<Veil>) -> Hsla {
 
 pub fn popover_bg(color: Hsla, veil: Option<Veil>) -> Hsla {
     match veil {
-        Some(veil) => color.opacity(veil_opacity(veil, POPOVER_VEIL).max(POPOVER_MIN_OPACITY)),
+        Some(veil) => color.opacity(detail_opacity(veil, POPOVER_VEIL).max(POPOVER_MIN_OPACITY)),
         None => color,
     }
 }
@@ -445,7 +492,7 @@ mod tests {
     #[test]
     fn a_settled_backdrop_veils_the_chrome_exactly_as_the_setting_asks() {
         let color = gpui::hsla(0.5, 0.5, 0.5, 1.);
-        let veil = super::Veil {
+        let veil = super::Veil::Cover {
             factor: 0.8,
             weight: 1.,
         };
@@ -455,19 +502,32 @@ mod tests {
     #[test]
     fn a_backdrop_fading_out_hands_the_chrome_back_opaque() {
         let color = gpui::hsla(0.5, 0.5, 0.5, 1.);
-        let gone = super::Veil {
+        let gone = super::Veil::Cover {
             factor: 0.8,
             weight: 0.,
         };
         assert_eq!(super::chrome_bg(color, Some(gone)).a, 1.);
         assert_eq!(super::chrome_bg(color, None).a, color.a);
-        let half = super::Veil {
+        let half = super::Veil::Cover {
             factor: 0.8,
             weight: 0.5,
         };
         let alpha = super::chrome_bg(color, Some(half)).a;
         let full = super::CHROME_VEIL * 0.8;
         assert!((alpha - (full + 1.) * 0.5).abs() < 1e-6, "alpha {alpha}");
+    }
+
+    #[test]
+    fn surfaces_on_the_glass_take_its_own_opacity() {
+        let color = gpui::hsla(0.5, 0.5, 0.5, 1.);
+        let glass = Some(super::Veil::Glass { opacity: 0.7 });
+        assert_eq!(super::chrome_bg(color, glass).a, 0.7);
+        assert_eq!(super::panel_bg(color, glass).a, 0.7);
+        assert_eq!(super::inset_bg(color, glass).a, super::INSET_VEIL);
+        assert_eq!(
+            super::popover_bg(color, glass).a,
+            super::POPOVER_MIN_OPACITY
+        );
     }
 
     #[test]

@@ -6,10 +6,10 @@ use gpui::{
     DragMoveEvent, Empty, Entity, EntityId, FocusHandle, Hsla, InteractiveElement, IntoElement,
     MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, ParentElement,
     Pixels, Render, StatefulInteractiveElement, StyleRefinement, Styled, Subscription, Window,
-    canvas, div, ease_out_quint, px, svg,
+    WindowBackgroundAppearance, canvas, div, ease_out_quint, px, svg,
 };
 use gpui_component::{
-    StyledExt,
+    Root, StyledExt,
     input::{InputEvent, InputState},
     slider::{SliderEvent, SliderState},
     theme::ThemeRegistry,
@@ -103,6 +103,8 @@ pub struct MainView {
     cover_mode_view: Entity<CoverModeView>,
     os_fullscreen: bool,
     cover_backdrop: Entity<CoverBackdrop>,
+    window_blur: bool,
+    _window_blur_observer: Subscription,
     cover_volume: Entity<CoverVolume>,
     _cover_skin: Entity<CoverSkin>,
     show_queue: bool,
@@ -124,6 +126,9 @@ pub struct MainView {
     _blur_interface_opacity_slider: Entity<SliderState>,
     _blur_interface_opacity_slider_observe: Subscription,
     _blur_interface_opacity_slider_subscription: Subscription,
+    _window_blur_opacity_slider: Entity<SliderState>,
+    _window_blur_opacity_slider_observe: Subscription,
+    _window_blur_opacity_slider_subscription: Subscription,
     settings_screen: Entity<crate::settings_view::SettingsScreen>,
     _screens_observe: Subscription,
     search_input: Entity<InputState>,
@@ -305,6 +310,31 @@ impl MainView {
             },
         );
 
+        let saved_window_blur_opacity = cx.global::<SettingsStore>().window_blur_opacity();
+        let window_blur_opacity_slider: Entity<SliderState> = cx.new(|_| {
+            SliderState::new()
+                .min(crate::settings_store::WINDOW_BLUR_OPACITY_MIN)
+                .max(crate::settings_store::WINDOW_BLUR_OPACITY_MAX)
+                .step(1.)
+                .default_value(saved_window_blur_opacity)
+        });
+        let window_blur_opacity_slider_observe =
+            cx.observe(&window_blur_opacity_slider, |_, _, cx| cx.notify());
+        let window_blur_opacity_slider_subscription = cx.subscribe(
+            &window_blur_opacity_slider,
+            |_, _, event: &SliderEvent, cx| {
+                let SliderEvent::Change(value) = event else {
+                    return;
+                };
+                if let Err(e) = cx
+                    .global_mut::<SettingsStore>()
+                    .set_window_blur_opacity(value.start())
+                {
+                    crate::settings_store::notify_save_error(cx, e);
+                }
+            },
+        );
+
         let remote_port_input = cx.new(|cx| {
             InputState::new(window, cx)
                 .default_value(cx.global::<SettingsStore>().remote_port().to_string())
@@ -397,6 +427,7 @@ impl MainView {
             let lyrics_slider = lyrics_slider.clone();
             let blur_intensity_slider = blur_intensity_slider.clone();
             let blur_interface_opacity_slider = blur_interface_opacity_slider.clone();
+            let window_blur_opacity_slider = window_blur_opacity_slider.clone();
             let remote_port_input = remote_port_input.clone();
             let scrobble_ui = scrobble_ui.clone();
             let scrobble_inputs = scrobble_inputs.clone();
@@ -408,6 +439,7 @@ impl MainView {
                         lyrics: lyrics_slider.clone(),
                         blur_intensity: blur_intensity_slider.clone(),
                         blur_interface_opacity: blur_interface_opacity_slider.clone(),
+                        window_blur_opacity: window_blur_opacity_slider.clone(),
                     },
                     remote_port_input.clone(),
                     scrobble_ui.clone(),
@@ -427,6 +459,7 @@ impl MainView {
                 lyrics: lyrics_slider.clone(),
                 blur_intensity: blur_intensity_slider.clone(),
                 blur_interface_opacity: blur_interface_opacity_slider.clone(),
+                window_blur_opacity: window_blur_opacity_slider.clone(),
             },
             remote_port_input.clone(),
             scrobble_ui.clone(),
@@ -552,6 +585,7 @@ impl MainView {
             let lyrics_slider = lyrics_slider.clone();
             let blur_intensity_slider = blur_intensity_slider.clone();
             let blur_interface_opacity_slider = blur_interface_opacity_slider.clone();
+            let window_blur_opacity_slider = window_blur_opacity_slider.clone();
             let remote_port_input = remote_port_input.clone();
             let scrobble_ui = scrobble_ui.clone();
             let scrobble_inputs = scrobble_inputs.clone();
@@ -581,6 +615,7 @@ impl MainView {
                         lyrics: lyrics_slider.clone(),
                         blur_intensity: blur_intensity_slider.clone(),
                         blur_interface_opacity: blur_interface_opacity_slider.clone(),
+                        window_blur_opacity: window_blur_opacity_slider.clone(),
                     },
                     remote_port_input.clone(),
                     scrobble_ui.clone(),
@@ -595,8 +630,9 @@ impl MainView {
             }
         });
 
-        let activation_subscription = cx.observe_window_activation(window, |_, window, cx| {
+        let activation_subscription = cx.observe_window_activation(window, |this, window, cx| {
             if window.is_window_active() {
+                this.sync_window_blur(window, cx);
                 let folders = cx
                     .global::<crate::settings_store::SettingsStore>()
                     .music_folders()
@@ -652,7 +688,7 @@ impl MainView {
         crate::media_bridge::bind_window(crate::media_bridge::window_hwnd(window), cx);
         cx.on_release(|this, cx| {
             this.remember_screen(cx);
-            cover_backdrop::set_active(0., cx);
+            cover_backdrop::set_active(0., false, cx);
         })
         .detach();
 
@@ -673,6 +709,9 @@ impl MainView {
             cover_mode_view,
             os_fullscreen: false,
             cover_backdrop,
+            window_blur: cover_backdrop::window_blur(cx),
+            _window_blur_observer: cx
+                .observe_global_in::<SettingsStore>(window, Self::sync_window_blur),
             cover_volume,
             _cover_skin: cover_skin,
             show_queue: false,
@@ -694,6 +733,9 @@ impl MainView {
             _blur_interface_opacity_slider: blur_interface_opacity_slider,
             _blur_interface_opacity_slider_observe: blur_interface_opacity_slider_observe,
             _blur_interface_opacity_slider_subscription: blur_interface_opacity_slider_subscription,
+            _window_blur_opacity_slider: window_blur_opacity_slider,
+            _window_blur_opacity_slider_observe: window_blur_opacity_slider_observe,
+            _window_blur_opacity_slider_subscription: window_blur_opacity_slider_subscription,
             settings_screen: cx.new(|_| crate::settings_view::SettingsScreen::new(settings_pages)),
             _screens_observe: cx.observe_self(|this, cx| {
                 if this.show_settings {
@@ -766,6 +808,23 @@ impl MainView {
         window.on_next_frame(move |window, _| {
             window.set_traffic_light_position(gpui::point(px(x), px(y)));
         });
+    }
+
+    fn sync_window_blur(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let on = cover_backdrop::window_blur(cx);
+        if on == self.window_blur {
+            return;
+        }
+        self.window_blur = on;
+        window.set_background_appearance(if on {
+            WindowBackgroundAppearance::Blurred
+        } else {
+            WindowBackgroundAppearance::Opaque
+        });
+        if let Some(Some(root)) = window.root::<Root>() {
+            root.update(cx, |root, _| cover_backdrop::clear_root(root, on));
+        }
+        cx.refresh_windows();
     }
 
     fn clear_search(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1005,13 +1064,12 @@ impl Render for MainView {
         if backdrop.as_ref().is_some_and(|frame| frame.progress < 1.) {
             window.request_animation_frame();
         }
-        let veil_content = has_backdrop && !cover_mode;
-        cover_backdrop::set_active(
-            backdrop
-                .as_ref()
-                .map_or(0., cover_backdrop::Backdrop::presence),
-            cx,
-        );
+        let bare_middle = has_backdrop && cover_mode;
+        let glass = self.window_blur && !window.is_fullscreen();
+        let presence = backdrop
+            .as_ref()
+            .map_or(0., cover_backdrop::Backdrop::presence);
+        cover_backdrop::set_active(presence, glass, cx);
         let veil = cover_backdrop::veil_factor(cx);
         let stage = stage::Stage::new(
             cover_mode,
@@ -1212,7 +1270,7 @@ impl Render for MainView {
                         ),
                         self.lyrics_width,
                         self.lyrics_closing,
-                        (!veil_content && !stage.bare_lyrics).then_some(panel_bg),
+                        (bare_middle && !stage.bare_lyrics).then_some(panel_bg),
                         if stage.bare_lyrics {
                             gpui::transparent_black()
                         } else {
@@ -1237,7 +1295,7 @@ impl Render for MainView {
                         crate::view_cache::full(&self.queue_view),
                         self.queue_width,
                         self.queue_closing,
-                        (!veil_content).then_some(panel_bg),
+                        bare_middle.then_some(panel_bg),
                         border,
                         resize_handle("queue_resize_handle")
                             .on_mouse_down(
@@ -1257,8 +1315,7 @@ impl Render for MainView {
                     .flex_1()
                     .overflow_hidden()
                     .flex()
-                    .when(!has_backdrop, |d| d.bg(background))
-                    .when(veil_content, |d| d.bg(panel_bg))
+                    .when(!bare_middle, |d| d.bg(panel_bg))
                     .child(
                         div()
                             .flex_1()
