@@ -15,33 +15,6 @@ impl BitPerfectStatus {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn empty_status_is_bit_perfect() {
-        let s = BitPerfectStatus { issues: vec![] };
-        assert!(s.is_bit_perfect());
-    }
-
-    #[test]
-    fn any_issue_breaks_bit_perfect() {
-        let s = BitPerfectStatus {
-            issues: vec![BitPerfectIssue::NotExclusive],
-        };
-        assert!(!s.is_bit_perfect());
-    }
-
-    #[test]
-    fn no_source_status_is_not_bit_perfect() {
-        let s = BitPerfectStatus {
-            issues: vec![BitPerfectIssue::NoSource],
-        };
-        assert!(!s.is_bit_perfect());
-    }
-}
-
 #[derive(Debug, Clone, PartialEq)]
 pub enum BitPerfectIssue {
     /// Output is shared (going through the OS mixer).
@@ -68,4 +41,31 @@ pub enum BitPerfectIssue {
     Normalization,
     /// No track loaded — status is undefined.
     NoSource,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn empty_status_is_bit_perfect() {
+        let s = BitPerfectStatus { issues: vec![] };
+        assert!(s.is_bit_perfect());
+    }
+
+    #[test]
+    fn any_issue_breaks_bit_perfect() {
+        let s = BitPerfectStatus {
+            issues: vec![BitPerfectIssue::NotExclusive],
+        };
+        assert!(!s.is_bit_perfect());
+    }
+
+    #[test]
+    fn no_source_status_is_not_bit_perfect() {
+        let s = BitPerfectStatus {
+            issues: vec![BitPerfectIssue::NoSource],
+        };
+        assert!(!s.is_bit_perfect());
+    }
 }
