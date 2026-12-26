@@ -2,7 +2,9 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-use music_library::{LibraryRepository, RemoteCover, RemoteSong, RemoteSource, RemoteSyncReport};
+use music_library::{
+    LibraryRepository, RemoteCover, RemoteSong, RemoteSongCover, RemoteSource, RemoteSyncReport,
+};
 
 use crate::servers::{
     PlaylistScope, RemoteConfig, RemoteError, RemotePlaylist, RemoteServer, ServerClient,
@@ -60,6 +62,14 @@ fn is_enabled(repo: &dyn LibraryRepository, source_id: i64) -> bool {
     }
 }
 
+fn has_unshown_covers(repo: &dyn LibraryRepository, source_id: i64) -> bool {
+    repo.has_unshown_remote_covers(source_id)
+        .unwrap_or_else(|e| {
+            log::warn!("Server source {source_id}: looking for unshown covers failed: {e}");
+            false
+        })
+}
+
 pub fn offline_servers(
     summaries: &[music_library::SourceSummary],
     servers: Vec<RemoteServer>,
@@ -75,8 +85,10 @@ pub fn offline_servers(
 }
 
 const APPLY_ATTEMPTS: usize = 4;
+const COVER_APPLY_ATTEMPTS: usize = 20;
 const APPLY_RETRY: std::time::Duration = std::time::Duration::from_secs(2);
 const COVER_FETCHERS: usize = 4;
+const COVER_BATCH: usize = 2_000;
 const COVER_PROGRESS_EVERY: std::time::Duration = std::time::Duration::from_secs(1);
 const COVER_UNREACHABLE_LIMIT: usize = 8;
 
@@ -85,24 +97,24 @@ enum Failure {
     Local(RemoteError),
 }
 
-fn apply_listing(
-    repo: &dyn LibraryRepository,
+fn stored<T>(
     source_id: i64,
-    songs: &[RemoteSong],
-    covers: &[RemoteCover],
-) -> Result<RemoteSyncReport, Failure> {
+    what: &str,
+    attempts: usize,
+    write: impl Fn() -> music_library::Result<T>,
+) -> Result<T, Failure> {
     let mut last = String::new();
-    for attempt in 0..APPLY_ATTEMPTS {
+    for attempt in 0..attempts {
         if attempt > 0 {
             std::thread::sleep(APPLY_RETRY);
         }
-        match repo.apply_remote_listing(source_id, songs, covers) {
-            Ok(report) => return Ok(report),
+        match write() {
+            Ok(written) => return Ok(written),
             Err(music_library::LibraryError::InvalidData(message)) => {
                 return Err(Failure::Source(RemoteError::Other(message)));
             }
             Err(error) => {
-                log::warn!("Server source {source_id}: storing the listing failed: {error}");
+                log::warn!("Server source {source_id}: storing {what} failed: {error}");
                 last = error.to_string();
             }
         }
@@ -110,14 +122,16 @@ fn apply_listing(
     Err(Failure::Local(RemoteError::Other(last)))
 }
 
+struct WantedCover {
+    key: String,
+    songs: Vec<(String, Option<i64>)>,
+}
+
 pub struct CoverWork {
     client: Arc<dyn ServerClient>,
     kind: ServerKind,
     source_id: i64,
-    songs: Vec<RemoteSong>,
-    resolved: HashMap<String, Option<String>>,
-    shown: HashMap<String, String>,
-    wanted: Vec<String>,
+    wanted: Vec<WantedCover>,
 }
 
 pub struct SyncOutcome {
@@ -127,26 +141,47 @@ pub struct SyncOutcome {
     pub covers: Option<CoverWork>,
 }
 
-fn with_covers(
-    songs: &[RemoteSong],
-    resolved: &HashMap<String, Option<String>>,
+fn wanted_covers(songs: &[RemoteSong], known: &HashMap<String, String>) -> Vec<WantedCover> {
+    let mut wanted: Vec<WantedCover> = Vec::new();
+    let mut places: HashMap<&str, usize> = HashMap::new();
+    for song in songs {
+        let Some(key) = song.cover_key.as_deref() else {
+            continue;
+        };
+        if known.contains_key(key) {
+            continue;
+        }
+        let place = *places.entry(key).or_insert_with(|| {
+            wanted.push(WantedCover {
+                key: key.to_string(),
+                songs: Vec::new(),
+            });
+            wanted.len() - 1
+        });
+        wanted[place]
+            .songs
+            .push((song.key.clone(), song.start_offset_ms));
+    }
+    wanted
+}
+
+fn set_known_covers(
+    songs: &mut [RemoteSong],
+    known: &HashMap<String, String>,
     shown: &HashMap<String, String>,
-) -> Vec<RemoteSong> {
-    songs
-        .iter()
-        .map(|song| {
-            let mut song = song.clone();
-            match song.cover_key.as_ref().map(|key| resolved.get(key)) {
-                None => song.cover_hash = None,
-                Some(Some(hash)) => song.cover_hash = hash.clone(),
-                Some(None) => {
-                    song.cover_hash = shown.get(&song.key).cloned();
+) {
+    for song in songs {
+        song.cover_hash = match &song.cover_key {
+            None => None,
+            Some(key) => match known.get(key) {
+                Some(hash) => Some(hash.clone()),
+                None => {
                     song.cover_key = None;
+                    shown.get(&song.key).cloned()
                 }
-            }
-            song
-        })
-        .collect()
+            },
+        };
+    }
 }
 
 pub fn sync_server(
@@ -159,47 +194,33 @@ pub fn sync_server(
         .ping()
         .and_then(|()| client.songs())
         .map_err(Failure::Source)
-        .and_then(|songs| {
-            let resolved: HashMap<String, Option<String>> = repo
+        .and_then(|mut songs| {
+            let known = repo
                 .remote_cover_hashes(source_id)
-                .map_err(|e| Failure::Local(e.into()))?
-                .into_iter()
-                .map(|(key, hash)| (key, Some(hash)))
-                .collect();
-            let mut seen = HashSet::new();
-            let wanted: Vec<String> = songs
-                .iter()
-                .filter_map(|song| song.cover_key.as_deref())
-                .filter(|key| !resolved.contains_key(*key) && seen.insert(*key))
-                .map(str::to_string)
-                .collect();
+                .map_err(|e| Failure::Local(e.into()))?;
+            let wanted = wanted_covers(&songs, &known);
             let shown = if wanted.is_empty() {
                 HashMap::new()
             } else {
                 repo.remote_song_cover_hashes(source_id)
                     .map_err(|e| Failure::Local(e.into()))?
             };
-            apply_listing(
-                repo,
-                source_id,
-                &with_covers(&songs, &resolved, &shown),
-                &[],
-            )
-            .map(|report| (report, songs, resolved, shown, wanted))
+            set_known_covers(&mut songs, &known, &shown);
+            stored(source_id, "the listing", APPLY_ATTEMPTS, || {
+                repo.apply_remote_listing(source_id, &songs)
+            })
+            .map(|report| (report, wanted))
         });
     let moved = client.moved();
     match listed {
-        Ok((report, songs, resolved, shown, wanted)) => SyncOutcome {
-            changed: report.changed(),
+        Ok((report, wanted)) => SyncOutcome {
+            changed: report.changed() || has_unshown_covers(repo, source_id),
             result: Ok(report),
             moved,
             covers: (!wanted.is_empty()).then(|| CoverWork {
                 kind: config.kind(),
                 client,
                 source_id,
-                songs,
-                resolved,
-                shown,
                 wanted,
             }),
         },
@@ -333,27 +354,78 @@ pub fn copy_into_playlists(
     Ok((report, touched))
 }
 
+#[derive(Default)]
+struct CoverBatch {
+    covers: Vec<RemoteCover>,
+    songs: Vec<RemoteSongCover>,
+    keys: usize,
+}
+
+impl CoverBatch {
+    fn add(&mut self, wanted: &WantedCover, hash: Option<String>) {
+        self.keys += 1;
+        self.songs.extend(
+            wanted
+                .songs
+                .iter()
+                .map(|(song_key, offset)| RemoteSongCover {
+                    song_key: song_key.clone(),
+                    start_offset_ms: *offset,
+                    cover_key: wanted.key.clone(),
+                    cover_hash: hash.clone(),
+                }),
+        );
+    }
+
+    fn store(self, repo: &dyn LibraryRepository, source_id: i64) -> Option<bool> {
+        if self.keys == 0 {
+            return Some(false);
+        }
+        if !is_enabled(repo, source_id) {
+            return None;
+        }
+        match stored(source_id, "fetched covers", COVER_APPLY_ATTEMPTS, || {
+            repo.apply_remote_covers(source_id, &self.covers, &self.songs)
+        }) {
+            Ok(changed) => Some(changed),
+            Err(Failure::Source(error) | Failure::Local(error)) => {
+                log::warn!(
+                    "Server source {source_id}: {} covers left for the next sync: {error:?}",
+                    self.keys
+                );
+                None
+            }
+        }
+    }
+}
+
 pub fn fetch_covers(
     repo: &dyn LibraryRepository,
     work: CoverWork,
+    progress: &dyn Fn(usize, usize),
+) -> bool {
+    fetch_covers_by(repo, work, COVER_BATCH, progress)
+}
+
+fn fetch_covers_by(
+    repo: &dyn LibraryRepository,
+    work: CoverWork,
+    batch_size: usize,
     progress: &dyn Fn(usize, usize),
 ) -> bool {
     let CoverWork {
         client,
         kind,
         source_id,
-        songs,
-        mut resolved,
-        shown,
         wanted,
     } = work;
     let total = wanted.len();
     progress(0, total);
     let next = AtomicUsize::new(0);
     let stop = AtomicBool::new(false);
-    let (tx, rx) = flume::bounded::<(String, Result<Vec<u8>, RemoteError>)>(COVER_FETCHERS * 2);
-    let mut covers: Vec<RemoteCover> = Vec::new();
-    let mut fetched = 0usize;
+    let (tx, rx) = flume::bounded::<(usize, Result<Vec<u8>, RemoteError>)>(COVER_FETCHERS * 2);
+    let mut batch = CoverBatch::default();
+    let mut changed = false;
     std::thread::scope(|scope| {
         for _ in 0..COVER_FETCHERS.min(total) {
             let (tx, next, stop, wanted, client) = (tx.clone(), &next, &stop, &wanted, &*client);
@@ -361,11 +433,13 @@ pub fn fetch_covers(
                 .name("cover-fetch".into())
                 .spawn_scoped(scope, move || {
                     while !stop.load(Ordering::Relaxed) {
-                        let Some(key) = wanted.get(next.fetch_add(1, Ordering::Relaxed)) else {
+                        let place = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(cover) = wanted.get(place) else {
                             break;
                         };
-                        let result = client.cover_art(key, music_library::thumbnail::LARGE_SIZE);
-                        if tx.send((key.clone(), result)).is_err() {
+                        let result =
+                            client.cover_art(&cover.key, music_library::thumbnail::LARGE_SIZE);
+                        if tx.send((place, result)).is_err() {
                             break;
                         }
                     }
@@ -379,8 +453,9 @@ pub fn fetch_covers(
         let mut done = 0usize;
         let mut unreachable = 0usize;
         let mut reported = std::time::Instant::now();
-        for (key, result) in rx.iter() {
+        for (place, result) in rx.iter() {
             done += 1;
+            let key = &wanted[place].key;
             let hash = match result {
                 Ok(bytes) if !bytes.is_empty() => {
                     unreachable = 0;
@@ -391,14 +466,14 @@ pub fn fetch_covers(
                         match music_library::thumbnail::generate_thumbnails(&bytes) {
                             Ok(thumbs) => {
                                 thumbnailed.insert(hash.clone());
-                                covers.push(RemoteCover {
+                                batch.covers.push(RemoteCover {
                                     hash: hash.clone(),
                                     small: thumbs.small,
                                     large: thumbs.large,
                                     source_path: music_library::remote::cover_source(
                                         kind.as_str(),
                                         source_id,
-                                        &key,
+                                        key,
                                     ),
                                 });
                                 Some(hash)
@@ -433,8 +508,13 @@ pub fn fetch_covers(
                     None
                 }
             };
-            resolved.insert(key, hash);
-            fetched += 1;
+            batch.add(&wanted[place], hash);
+            if batch.keys >= batch_size {
+                match std::mem::take(&mut batch).store(repo, source_id) {
+                    Some(stored) => changed |= stored,
+                    None => break,
+                }
+            }
             if reported.elapsed() >= COVER_PROGRESS_EVERY {
                 reported = std::time::Instant::now();
                 progress(done, total);
@@ -444,21 +524,8 @@ pub fn fetch_covers(
         drop(rx);
         progress(done, total);
     });
-    if fetched == 0 || !is_enabled(repo, source_id) {
-        return false;
-    }
-    match apply_listing(
-        repo,
-        source_id,
-        &with_covers(&songs, &resolved, &shown),
-        &covers,
-    ) {
-        Ok(report) => report.changed(),
-        Err(Failure::Source(error) | Failure::Local(error)) => {
-            log::warn!("Server source {source_id}: storing fetched covers failed: {error:?}");
-            false
-        }
-    }
+    changed |= batch.store(repo, source_id).unwrap_or(false);
+    changed && is_enabled(repo, source_id)
 }
 
 #[cfg(test)]
@@ -604,6 +671,15 @@ mod tests {
             outcome.changed |= fetch_covers(repo, covers, &|_, _| {});
         }
         outcome
+    }
+
+    fn wanted_keys(outcome: &SyncOutcome) -> Vec<&str> {
+        let covers = outcome.covers.as_ref().unwrap();
+        covers
+            .wanted
+            .iter()
+            .map(|cover| cover.key.as_str())
+            .collect()
     }
 
     fn temp_db(name: &str) -> SqliteLibrary {
@@ -852,7 +928,7 @@ mod tests {
         assert_eq!(cover_of(&repo, "s1", source_id), None);
         assert!(cover_of(&repo, "s2", source_id).is_some());
         let again = sync_server(&repo, source_id, &config);
-        assert_eq!(again.covers.unwrap().wanted, vec!["dc-1:1".to_string()]);
+        assert_eq!(wanted_keys(&again), ["dc-1:1"]);
     }
 
     #[test]
@@ -879,10 +955,7 @@ mod tests {
         assert_eq!(cover_of(&repo, "s1", source_id), Some(old));
 
         let mut outcome = sync_server(&repo, source_id, &config);
-        assert_eq!(
-            outcome.covers.as_ref().unwrap().wanted,
-            vec!["al-1_new".to_string()]
-        );
+        assert_eq!(wanted_keys(&outcome), ["al-1_new"]);
         assert!(fetch_covers(
             &repo,
             outcome.covers.take().unwrap(),
@@ -926,6 +999,65 @@ mod tests {
                 .len(),
             200
         );
+    }
+
+    #[test]
+    fn covers_stored_before_an_interruption_are_shown_and_not_fetched_again() {
+        let repo = temp_db("cover-resume");
+        let url = subsonic_stub(
+            || {
+                (0..40)
+                    .map(|n| song_json(&format!("s{n}"), &format!("mf-{n}")))
+                    .collect()
+            },
+            |id| match id.trim_start_matches("mf-").parse::<u8>().unwrap() {
+                n if n < 25 => ("200 OK", "image/jpeg", jpeg(n * 10)),
+                _ => ("503 Service Unavailable", "text/plain", Vec::new()),
+            },
+        );
+        let (source_id, config) = subsonic_source(&repo, &url);
+        let covers = sync_server(&repo, source_id, &config).covers.unwrap();
+        scan_local(&repo, vec![]);
+        assert!(fetch_covers_by(&repo, covers, 10, &|_, _| {}));
+        let kept = repo.remote_cover_hashes(source_id).unwrap().len();
+        assert!((10..=25).contains(&kept));
+
+        let resumed = sync_server(&repo, source_id, &config);
+        assert!(resumed.changed);
+        assert_eq!(wanted_keys(&resumed).len(), 40 - kept);
+        assert_eq!(cover_of(&repo, "s0", source_id), None);
+        scan_local(&repo, vec![]);
+        assert!(cover_of(&repo, "s0", source_id).is_some());
+        assert!(!sync_server(&repo, source_id, &config).changed);
+    }
+
+    #[test]
+    fn covers_are_stored_as_they_come_and_removing_the_server_ends_the_phase() {
+        let repo = Arc::new(temp_db("cover-removed"));
+        let requests = Arc::new(AtomicUsize::new(0));
+        let (counted, library) = (requests.clone(), repo.clone());
+        let url = subsonic_stub(
+            || {
+                (0..200)
+                    .map(|n| song_json(&format!("s{n}"), &format!("mf-{n}")))
+                    .collect()
+            },
+            move |id| {
+                if counted.fetch_add(1, Ordering::Relaxed) == 40 {
+                    while !source_ids(&*library).is_empty() {
+                        reconcile(&*library, &[]);
+                    }
+                }
+                let seed: u8 = id.trim_start_matches("mf-").parse().unwrap();
+                ("200 OK", "image/jpeg", jpeg(seed))
+            },
+        );
+        let (source_id, config) = subsonic_source(&repo, &url);
+        let covers = sync_server(&*repo, source_id, &config).covers.unwrap();
+        assert!(!fetch_covers_by(&*repo, covers, 10, &|_, _| {}));
+        assert!(requests.load(Ordering::Relaxed) < 100);
+        let kept = repo.remote_cover_hashes(source_id).unwrap().len();
+        assert!((20..=50).contains(&kept) && kept.is_multiple_of(10));
     }
 
     #[test]

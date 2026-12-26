@@ -897,13 +897,22 @@ Integrations:
   offline folders, so going offline and coming back each force a real scan. The unplaced
   check heals a migrated database whose bindings sit on the placeholder source: an
   unchanged disk would leave folders empty and missing files unretired.
+- The fingerprint knows only local files, so a change elsewhere (a sync's songs or covers,
+  a server switched on, off or offline) goes through `ScanState::mark_outdated`, never
+  `invalidate_scan_fingerprint` alone: a scan already running may have missed the change.
+  The flag must go up after the change is committed. `finish_scan` lowers it right before
+  `finish`, which reads server rows and so sees everything committed until then; a flag
+  raised later keeps the fingerprint from being stored and makes the next scan a real one.
+  A scan started under the flag drops the fingerprint again: its first flush commits a
+  cleared catalog, which a restart must not take for an up-to-date one.
 - `flush` runs whenever the indexer channel is empty, so the scan lock is not held while
   it parses. An indexer that stops before `Complete` drops the session without `finish`
   and sends `ScanFailed`; the fingerprint is stored only by `finalize_rescan` after a
   successful `finish`, so a failed scan is redone.
 - App writes to files (tag edits, `.lrc` export) bracket themselves with `ScanBaseline`;
   `rebaseline` advances the fingerprint only if the library matched the disk before the
-  write, or it would absorb an unrelated unindexed change and the fast path skip it.
+  write, or it would absorb an unrelated unindexed change and the fast path skip it. A
+  fingerprint dropped during the write stays dropped.
 
 ## Library events and the scan indicator (`library_service.rs`, `library_scan_indicator.rs`)
 
@@ -965,14 +974,22 @@ Integrations:
 ## Server sync (`remote_settings.rs`, `remote_sync.rs`, `library_service.rs`)
 
 - Ping → full listing → `apply_remote_listing` with the covers already known → covers
-  not seen before → `apply_remote_listing` again with them. The listing goes in first
+  not seen before, stored in batches by `apply_remote_covers`. The listing goes in first
   so a big first sync shows its songs at once; a changing listing is rescanned before
   the covers start, so new songs plus covers rescan twice. Adapters clean the listing
   on the way in (`servers/doc.md`, "RemoteSong").
 - A song whose cover key has no picture yet is written with `cover_key = NULL` and the
   cover its row already shows (`remote_song_cover_hashes`): a re-keyed album keeps its
-  art meanwhile. Nothing of an unfinished cover phase survives the session; a key that
-  gave no usable picture is asked again every sync.
+  art meanwhile. A key that gave no usable picture is asked again every sync.
+- Every `COVER_BATCH` answered keys are stored and their pictures dropped from memory; only
+  keys and hashes grow with the library. A batch leaves its keys in `remote_tracks`, so a
+  sync after an interruption asks only for the rest. The rescan
+  still comes once, at the end; covers of an interrupted phase are shown by the next
+  sync, which counts `has_unshown_remote_covers` as a change. A batch does not drop the
+  scan fingerprint: every window activation during a long phase would rescan everything.
+- A batch that cannot be stored ends the phase, as does a server removed meanwhile
+  (checked before each batch). It retries longer than a listing (`COVER_APPLY_ATTEMPTS`):
+  the rescan started before the covers holds the write lock for its whole `finish`.
 - `fetch_covers`: `cover-fetch` threads only wait on the network (`cover_art` at the
   large thumbnail size, so the server scales it); hashing and thumbnailing stay on the
   sync thread, which sends `RemoteSyncProgress` about once a second. Eight
@@ -984,9 +1001,10 @@ Integrations:
 - Requests arriving mid-sync are queued one per server (a probe request is dropped when
   the server is already queued, any other replaces the entry); one task on `net_runtime`'s
   blocking pool drains the queue and re-checks it after clearing `running`, so a late
-  request is not stranded. `syncs_alone` kinds (torrents) skip the queue: one task per key. The "running" marks
+  request is not stranded. A cover phase can last hours, so what earlier servers in the
+  queue changed is rescanned before it starts. `syncs_alone` kinds (torrents) skip the queue: one task per key. The "running" marks
   are `Claim` drop guards, so a panic in an index leaves nothing stuck as syncing.
-- Only a sync that changed something (songs, tags, availability) drops the scan
+- Only a sync that changed something (songs, tags, covers, availability) drops the scan
   fingerprint and rescans; otherwise a launch keeps the local fast path. The launch
   scan also runs when only servers are configured, re-projecting a server-only library
   from the cache.
@@ -1489,7 +1507,10 @@ Owner's calls; ask before changing.
   "0 of N" result); accepted, do not fix unasked.
 - The scan indicator may blink off between a sync and its rescan; a hold-over delay at
   launch was worse.
-- An unfinished cover phase is not persisted (no table or migration for resuming it).
+- Resuming an unfinished cover phase relies only on the keys already in `remote_tracks`
+  (no table or migration for it).
+- Server covers are asked for by every key the server lists, not one per album: fewer
+  requests would cost tracks their own pictures.
 - Close to tray is Windows and Linux only; the tray menu is Show and Quit, nothing more.
 - The screen to return to is kept in memory only, never in `settings.json`; scroll
   positions and the search text are not kept.

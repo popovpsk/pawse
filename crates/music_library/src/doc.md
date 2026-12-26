@@ -59,7 +59,7 @@ scrobble engine (`scrobble/src/doc.md`); running the sound analysis
 ## Connections and locking
 
 - Three connections behind mutexes (`conn` for the UI, `scrobble_conn`,
-  `embedding_conn`); `ScanSession` and each `apply_remote_listing` open their own. A
+  `embedding_conn`); `ScanSession`, `apply_remote_listing` and `apply_remote_covers` open their own. A
   writer waiting for a scan batch's write lock must not hold the mutex the UI reads
   through (hence `embedding_coverage` reads on `conn`). WAL with a 5 s busy timeout: a
   UI write mid-scan waits instead of failing.
@@ -153,9 +153,17 @@ Nothing here depends on the kind beyond `'local'` versus not.
   the caller must drop the scan fingerprint and rescan (the fast path fingerprints only
   local folders).
 - `apply_remote_listing` records a full listing in one `BEGIN IMMEDIATE` transaction on
-  its own connection; covers arrive with it, so a concurrent scan's orphan-cover cleanup
-  cannot delete them first. Its upsert writes only when something differs, which is how
+  its own connection. Its upsert writes only when something differs, which is how
   `RemoteSyncReport::changed` says a rescan is needed.
+- `apply_remote_covers` stores one batch of fetched covers: the images and the songs that
+  show them in one transaction, so a concurrent scan's orphan-cover cleanup cannot delete
+  an image first. It touches only the listed songs' `cover_key` and `cover_hash` and
+  returns whether a hash changed.
+- A stored cover reaches the catalog only through a scan. `has_unshown_remote_covers` finds
+  server tracks whose own binding has another cover (or none) than the one they show:
+  covers stored by a sync that never got to its rescan. It reads every server track, so it
+  opens its own connection. The projection reads the list of stored images anew: a batch
+  may land after the scan session opened.
 - Songs no longer listed get `present = 0`; new songs are born against every item with
   no binding the listing accounts for, so a renamed song (new id) finds its old item. An
   empty listing while the server had present songs is refused (an unmounted library).
@@ -173,7 +181,10 @@ Nothing here depends on the kind beyond `'local'` versus not.
   suffix, so it still works.
 - `project_remote_tracks`, at the end of every scan, inserts a `tracks` row from
   `remote_tracks` for each present binding of an enabled, available server whose item
-  got none from a local file: local wins, and no network is needed.
+  got none from a local file: local wins, and no network is needed. It runs under the
+  write lock, so its query must stay linear in the number of bindings: the sizes of cue
+  pieces are one materialized `cue_files` set, not a lookup per song (`file_size` has no
+  index).
 - The listing's genre is cached raw and normalized at projection. Changing that rule for
   cached rows takes a migration like 11 (it drops the scan fingerprint only if some
   cached genre would change; its junk list is a copy on purpose); bumping
@@ -249,6 +260,9 @@ album apart.
 - It runs at the end of the scan's `finish`, where split rows get their old ids back
   from `StableIds`, and as `regroup_albums` in `settle_derived_rows` (new ids), so a tag
   edit and a rescan agree. Until `finish`, a family sits in its plain row.
+- `RELEASE_FAMILIES` says `+a.position` so that SQLite does not build an automatic index on
+  `position`: without `ANALYZE` data it prefers one, and nearly every row has position 0,
+  so a first scan of a big library would take quadratic time.
 - `upsert_album` (the tag editor's re-index) finds or creates the plain row; the regroup
   then moves the track to the row a scan would give it.
 - `resolve_album_years`: an album's year is the newest of its tracks' release years,

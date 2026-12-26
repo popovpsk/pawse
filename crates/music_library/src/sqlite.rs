@@ -16,9 +16,9 @@ use crate::models::{
     AlbumSearchEntry, AlbumSummary, ArtistGrouping, ArtistInfoRow, ArtistSummary, ArtistTitles,
     CoverArt, DeliveryOutcome, FilePlaylist, FilePlaylistChanges, GenreSort, GenreSummary,
     LocalFolder, NewLove, NewPlay, NewTrack, PendingLove, PendingPlay, PlayStats, PlayTally,
-    PlaylistSummary, RecentPlay, RemoteCover, RemoteSong, RemoteSource, RemoteSyncReport,
-    ScanTrack, ServerGain, SoundGenres, SourceSummary, StoredLoudness, StoredLyrics, Track,
-    TrackAnalysis, TrackListing,
+    PlaylistSummary, RecentPlay, RemoteCover, RemoteSong, RemoteSongCover, RemoteSource,
+    RemoteSyncReport, ScanTrack, ServerGain, SoundGenres, SourceSummary, StoredLoudness,
+    StoredLyrics, Track, TrackAnalysis, TrackListing,
 };
 use crate::repository::{LibraryRepository, ScanWrite};
 
@@ -355,7 +355,7 @@ const RELEASE_FAMILIES: &str = "SELECT identity FROM albums \
         GROUP BY album_id, disc_number, track_number \
         HAVING COUNT(DISTINCT IFNULL('m' || release_id, 'y' || IFNULL(release_year, year))) > 1 \
         UNION SELECT t.album_id FROM tracks t \
-        JOIN track_album_artists a ON a.track_id = t.id AND a.position = 0 \
+        JOIN track_album_artists a ON a.track_id = t.id AND +a.position = 0 \
         WHERE t.album_id IS NOT NULL GROUP BY t.album_id HAVING COUNT(DISTINCT a.artist_id) > 1))";
 
 const FAMILY_ROWS: &str = "SELECT id, identity, title FROM albums \
@@ -591,6 +591,13 @@ fn scan_album_id(
     Ok(id)
 }
 
+fn load_cover_ids(conn: &Connection) -> Result<HashMap<String, i64>> {
+    let mut stmt = conn.prepare("SELECT hash, id FROM cover_art")?;
+    let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+    rows.collect::<std::result::Result<_, _>>()
+        .map_err(LibraryError::Database)
+}
+
 fn id_high(conn: &Connection, key: &str) -> Result<i64> {
     Ok(conn
         .query_row("SELECT value FROM scan_meta WHERE key = ?1", [key], |row| {
@@ -676,7 +683,12 @@ const UPSERT_REMOTE_TRACK: &str = "INSERT INTO remote_tracks \
 const REMOTE_BINDING_IS_CUE: &str = "(b.start_offset_ms > 0 OR EXISTS (SELECT 1 FROM media_bindings o \
     WHERE o.source_key = b.source_key AND o.start_offset_ms > 0 AND o.source_id = b.source_id))";
 
-const PROJECTABLE_REMOTE_TRACKS: &str = "SELECT b.item_id, b.source_id, b.source_key, \
+const PROJECTABLE_REMOTE_TRACKS: &str = "WITH cue_files AS MATERIALIZED (\
+        SELECT DISTINCT c.file_size, c.source_id FROM media_bindings c \
+        JOIN sources cs ON cs.id = c.source_id \
+        WHERE c.file_size IS NOT NULL AND c.start_offset_ms > 0 AND c.present = 1 \
+        AND cs.enabled = 1 AND cs.available = 1) \
+    SELECT b.item_id, b.source_id, b.source_key, \
     rt.title, rt.artist, rt.album, rt.album_artist, rt.track_number, rt.disc_number, rt.year, \
     rt.genre, rt.duration_ms, rt.suffix, rt.content_type, rt.bitrate, rt.cover_hash, \
     b.start_offset_ms, {cue} \
@@ -686,9 +698,8 @@ const PROJECTABLE_REMOTE_TRACKS: &str = "SELECT b.item_id, b.source_id, b.source
     AND (b.file_size IS NULL OR {cue} \
         OR EXISTS (SELECT 1 FROM media_bindings o WHERE o.item_id = b.item_id \
             AND o.source_id <> b.source_id) \
-        OR NOT EXISTS (SELECT 1 FROM media_bindings c JOIN sources cs ON cs.id = c.source_id \
-            WHERE c.file_size = b.file_size AND c.start_offset_ms > 0 AND c.present = 1 \
-            AND c.source_id <> b.source_id AND cs.enabled = 1 AND cs.available = 1)) \
+        OR NOT EXISTS (SELECT 1 FROM cue_files c \
+            WHERE c.file_size = b.file_size AND c.source_id <> b.source_id)) \
     ORDER BY b.item_id, s.id, b.id";
 
 const PATH_LOOKUP_CHUNK: usize = 256;
@@ -1048,7 +1059,6 @@ fn apply_remote_listing(
     conn: &mut Connection,
     source_id: i64,
     songs: &[RemoteSong],
-    covers: &[RemoteCover],
 ) -> Result<RemoteSyncReport> {
     let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let mut known: HashMap<(String, i64), (i64, i64, bool)> = HashMap::new();
@@ -1078,13 +1088,6 @@ fn apply_remote_listing(
         [source_id],
         |row| row.get(0),
     )?;
-    for cover in covers {
-        tx.execute(
-            "INSERT OR IGNORE INTO cover_art (hash, small, large, source_path, embedded) \
-             VALUES (?1, ?2, ?3, ?4, 0)",
-            rusqlite::params![cover.hash, cover.small, cover.large, cover.source_path],
-        )?;
-    }
     let now = unix_now();
     let mut report = RemoteSyncReport {
         total: songs.len(),
@@ -1191,8 +1194,64 @@ fn apply_remote_listing(
     Ok(report)
 }
 
+fn apply_remote_covers(
+    conn: &mut Connection,
+    source_id: i64,
+    covers: &[RemoteCover],
+    songs: &[RemoteSongCover],
+) -> Result<bool> {
+    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let mut changed = 0;
+    {
+        let mut insert = tx.prepare(
+            "INSERT OR IGNORE INTO cover_art (hash, small, large, source_path, embedded) \
+             VALUES (?1, ?2, ?3, ?4, 0)",
+        )?;
+        for cover in covers {
+            insert.execute(rusqlite::params![
+                cover.hash,
+                cover.small,
+                cover.large,
+                cover.source_path
+            ])?;
+        }
+        let binding = "binding_id = (SELECT id FROM media_bindings \
+             WHERE source_id = ?1 AND source_key = ?2 AND start_offset_ms = ?3)";
+        let mut set_hash = tx.prepare(&format!(
+            "UPDATE remote_tracks SET cover_hash = ?4, updated_at = ?5 \
+             WHERE {binding} AND cover_hash IS NOT ?4"
+        ))?;
+        let mut set_key = tx.prepare(&format!(
+            "UPDATE remote_tracks SET cover_key = ?4 WHERE {binding} AND cover_key IS NOT ?4"
+        ))?;
+        let now = unix_now();
+        for song in songs {
+            let offset = binding_offset(song.start_offset_ms);
+            changed += set_hash.execute(rusqlite::params![
+                source_id,
+                song.song_key,
+                offset,
+                song.cover_hash,
+                now
+            ])?;
+            set_key.execute(rusqlite::params![
+                source_id,
+                song.song_key,
+                offset,
+                song.cover_key
+            ])?;
+        }
+    }
+    tx.commit()?;
+    Ok(changed > 0)
+}
+
 fn song_offset(song: &RemoteSong) -> i64 {
-    song.start_offset_ms.unwrap_or(0).max(0)
+    binding_offset(song.start_offset_ms)
+}
+
+fn binding_offset(start_offset_ms: Option<i64>) -> i64 {
+    start_offset_ms.unwrap_or(0).max(0)
 }
 
 fn remote_spec(source_id: i64, song: &RemoteSong) -> BindingSpec<'_> {
@@ -3544,11 +3603,37 @@ impl LibraryRepository for SqliteLibrary {
         &self,
         source_id: i64,
         songs: &[RemoteSong],
-        covers: &[RemoteCover],
     ) -> Result<RemoteSyncReport> {
         let mut conn = Connection::open(&self.db_path)?;
         apply_pragmas(&conn)?;
-        apply_remote_listing(&mut conn, source_id, songs, covers)
+        apply_remote_listing(&mut conn, source_id, songs)
+    }
+
+    fn apply_remote_covers(
+        &self,
+        source_id: i64,
+        covers: &[RemoteCover],
+        songs: &[RemoteSongCover],
+    ) -> Result<bool> {
+        let mut conn = Connection::open(&self.db_path)?;
+        apply_pragmas(&conn)?;
+        apply_remote_covers(&mut conn, source_id, covers, songs)
+    }
+
+    fn has_unshown_remote_covers(&self, source_id: i64) -> Result<bool> {
+        let conn = Connection::open(&self.db_path)?;
+        apply_pragmas(&conn)?;
+        conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM tracks t \
+             JOIN media_bindings b ON b.item_id = t.id AND b.source_id = ?1 \
+             JOIN remote_tracks rt ON rt.binding_id = b.id \
+             LEFT JOIN cover_art c ON c.hash = rt.cover_hash \
+             WHERE t.cover_art_id IS NOT c.id AND t.start_offset_ms = b.start_offset_ms \
+             AND instr(t.path, ?2 || b.source_key || '.') = 1)",
+            rusqlite::params![source_id, format!("{}{source_id}/", crate::remote::SCHEME)],
+            |row| row.get(0),
+        )
+        .map_err(LibraryError::Database)
     }
 
     fn items_for_remote_keys(&self, source_id: i64, keys: &[String]) -> Result<Vec<i64>> {
@@ -4413,17 +4498,7 @@ impl ScanSession {
 
         // Covers survive clear(), so seed the hash→id cache up front: most
         // covers on a re-scan resolve here with neither a thumbnail nor a SELECT.
-        let mut cover_cache = HashMap::new();
-        {
-            let mut stmt = conn.prepare("SELECT hash, id FROM cover_art")?;
-            let rows = stmt.query_map([], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
-            })?;
-            for row in rows {
-                let (hash, id) = row?;
-                cover_cache.insert(hash, id);
-            }
-        }
+        let cover_cache = load_cover_ids(&conn)?;
 
         let roots = load_local_roots(&conn)?;
         let mut bindings = HashMap::new();
@@ -4679,6 +4754,7 @@ impl ScanSession {
     }
 
     fn project_remote_tracks(&mut self) -> Result<()> {
+        self.cover_cache = load_cover_ids(&self.conn)?;
         let rows: Vec<(i64, ScanTrack)> = {
             let sql = PROJECTABLE_REMOTE_TRACKS.replace("{cue}", REMOTE_BINDING_IS_CUE);
             let mut stmt = self.conn.prepare(&sql)?;

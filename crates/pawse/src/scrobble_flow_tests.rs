@@ -72,7 +72,7 @@ impl Library {
                 ..Default::default()
             })
             .collect();
-        repo.apply_remote_listing(source_id, &listing, &[]).unwrap();
+        repo.apply_remote_listing(source_id, &listing).unwrap();
         let mut scan = repo.open_scan_session().unwrap();
         scan.clear().unwrap();
         scan.finish().unwrap();

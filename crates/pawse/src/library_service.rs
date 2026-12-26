@@ -5,7 +5,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use music_indexer::{PreparedTrack, ScanEvent};
-use music_library::{ArtistGrouping, LibraryRepository, NewTrack, ScanTrack, SqliteLibrary};
+use music_library::{
+    ArtistGrouping, LibraryRepository, NewTrack, ScanTrack, ScanWrite, SqliteLibrary,
+};
 
 use crate::library_views::view_order::{self, AlbumKey, ArtistKey};
 use crate::playlist_files::FilesOutcome;
@@ -35,6 +37,7 @@ const WATCH_COOLDOWN: Duration = Duration::from_secs(60);
 struct ScanState {
     scanning: AtomicBool,
     pending: AtomicBool,
+    outdated: AtomicBool,
     manual: AtomicBool,
     warned_unavailable: AtomicBool,
     debounce_gen: AtomicU64,
@@ -47,6 +50,30 @@ struct ScanState {
     folder_playlists: AtomicBool,
     playlist_walk: Mutex<Option<PlaylistWalk>>,
     folder_sync: Mutex<()>,
+}
+
+impl ScanState {
+    fn mark_outdated(&self, repo: &dyn LibraryRepository) {
+        self.outdated.store(true, Ordering::Release);
+        if let Err(e) = repo.invalidate_scan_fingerprint() {
+            log::error!("Failed to invalidate scan fingerprint: {e}");
+        }
+    }
+
+    fn is_up_to_date(
+        &self,
+        repo: &dyn LibraryRepository,
+        fingerprint: &str,
+        folders_key: &str,
+    ) -> bool {
+        if self.outdated.load(Ordering::Acquire) {
+            self.mark_outdated(repo);
+            return false;
+        }
+        matches!(repo.scan_fingerprint(), Ok(Some(fp)) if fp == fingerprint)
+            && matches!(repo.scan_folders(), Ok(Some(f)) if f == folders_key)
+            && matches!(repo.has_unplaced_media(), Ok(false))
+    }
 }
 
 #[derive(Clone)]
@@ -1259,8 +1286,8 @@ impl LibraryService {
         servers: &[crate::servers::RemoteServer],
     ) -> (HashMap<i64, crate::servers::RemoteConfig>, bool) {
         let (configs, changed) = crate::remote_sync::reconcile(&*self.repo, servers);
-        if changed && let Err(e) = self.repo.invalidate_scan_fingerprint() {
-            log::error!("Failed to invalidate scan fingerprint: {e}");
+        if changed {
+            self.scan_state.mark_outdated(&*self.repo);
         }
         (configs, changed)
     }
@@ -1317,8 +1344,15 @@ impl LibraryService {
                     break;
                 }
                 for (server, probe) in batch {
-                    changed |=
-                        Self::sync_one(&*repo, &event_tx, &remote_sync, &server, probe, &rescan);
+                    changed = Self::sync_one(
+                        &*repo,
+                        &event_tx,
+                        &remote_sync,
+                        &server,
+                        probe,
+                        changed,
+                        &rescan,
+                    );
                 }
             }
             if changed {
@@ -1344,7 +1378,15 @@ impl LibraryService {
         let remote_sync = self.remote_sync.clone();
         net_runtime::handle().spawn_blocking(move || {
             let claim = Claim(&remote_sync.torrents, key);
-            let changed = Self::sync_one(&*repo, &event_tx, &remote_sync, &server, probe, &rescan);
+            let changed = Self::sync_one(
+                &*repo,
+                &event_tx,
+                &remote_sync,
+                &server,
+                probe,
+                false,
+                &rescan,
+            );
             drop(claim);
             if changed {
                 rescan();
@@ -1358,14 +1400,15 @@ impl LibraryService {
         remote_sync: &RemoteSyncState,
         server: &crate::servers::RemoteServer,
         probe: bool,
+        changed_before: bool,
         rescan: &dyn Fn(),
     ) -> bool {
         let key = server.key();
         let Some(&source_id) = crate::remote_sync::source_ids(repo).get(&key) else {
-            return false;
+            return changed_before;
         };
         if probe && server.config.client().ping().is_err() {
-            return false;
+            return changed_before;
         }
         remote_sync.active.lock().unwrap().insert(key.clone());
         let claim = Claim(&remote_sync.active, key.clone());
@@ -1390,7 +1433,7 @@ impl LibraryService {
                 )
             }
         }
-        let mut changed = outcome.changed;
+        let mut changed = changed_before || outcome.changed;
         if let Some(covers) = outcome.covers.take() {
             if changed {
                 rescan();
@@ -1436,9 +1479,7 @@ impl LibraryService {
         executor: gpui::BackgroundExecutor,
         scan_state: Arc<ScanState>,
     ) {
-        if let Err(e) = repo.invalidate_scan_fingerprint() {
-            log::error!("Failed to invalidate scan fingerprint: {e}");
-        }
+        scan_state.mark_outdated(&*repo);
         Self::spawn_scan(repo, event_tx, executor, scan_state);
     }
 
@@ -1461,9 +1502,7 @@ impl LibraryService {
     }
 
     pub fn refresh_after_source_change(&self) {
-        if let Err(e) = self.repo.invalidate_scan_fingerprint() {
-            log::error!("Failed to invalidate scan fingerprint: {e}");
-        }
+        self.scan_state.mark_outdated(&*self.repo);
         Self::spawn_scan(
             self.repo.clone(),
             self.event_tx.clone(),
@@ -1781,10 +1820,7 @@ impl LibraryService {
             offline: scope.unavailable.clone(),
         });
         let folders_key = scope.folders_key();
-        let unchanged = matches!(repo.scan_fingerprint(), Ok(Some(fp)) if fp == sources.fingerprint)
-            && matches!(repo.scan_folders(), Ok(Some(f)) if f == folders_key)
-            && matches!(repo.has_unplaced_media(), Ok(false));
-        if unchanged {
+        if state.is_up_to_date(&*repo, &sources.fingerprint, &folders_key) {
             let _ = event_tx.send(LibraryEvent::ScanComplete);
             if manual {
                 let _ = event_tx.send(LibraryEvent::ScanUpToDate);
@@ -1830,16 +1866,7 @@ impl LibraryService {
         }
 
         if scope.available.is_empty() {
-            let ok = match session.finish() {
-                Ok(()) => {
-                    finalize_rescan(&*repo, &fingerprint, &folders_key);
-                    true
-                }
-                Err(e) => {
-                    log::error!("Failed to finish scan session: {}", e);
-                    false
-                }
-            };
+            let ok = finish_scan(&*repo, state, session, &fingerprint, &folders_key);
             let _ = event_tx.send(LibraryEvent::CatalogChanged);
             let _ = event_tx.send(LibraryEvent::ScanComplete);
             let _ = event_tx.send(scan_outcome(ok));
@@ -1913,19 +1940,7 @@ impl LibraryService {
             return;
         }
 
-        // Only finalize (and record the fingerprint) if the final commit
-        // succeeded. Otherwise the fast path would lock in a partially
-        // written library and never rescan to repair it.
-        let ok = match session.finish() {
-            Ok(()) => {
-                finalize_rescan(&*repo, &fingerprint, &folders_key);
-                true
-            }
-            Err(e) => {
-                log::error!("Failed to finish scan session: {}", e);
-                false
-            }
-        };
+        let ok = finish_scan(&*repo, state, session, &fingerprint, &folders_key);
         let _ = event_tx.send(LibraryEvent::CatalogChanged);
         let _ = event_tx.send(LibraryEvent::ScanComplete);
         let _ = event_tx.send(scan_outcome(ok));
@@ -2060,7 +2075,7 @@ impl ScanBaseline {
     }
 
     fn rebaseline(&self, repo: &dyn LibraryRepository) {
-        if !self.up_to_date {
+        if !self.up_to_date || !matches!(repo.scan_fingerprint(), Ok(Some(_))) {
             return;
         }
         let post = music_indexer::collect_sources(&self.scope.available).fingerprint;
@@ -2375,12 +2390,39 @@ fn to_scan_track(track: PreparedTrack) -> ScanTrack {
     }
 }
 
+fn finish_scan(
+    repo: &dyn LibraryRepository,
+    state: &ScanState,
+    session: Box<dyn ScanWrite>,
+    fingerprint: &str,
+    folders_key: &str,
+) -> bool {
+    state.outdated.store(false, Ordering::Release);
+    match session.finish() {
+        Ok(()) => {
+            finalize_rescan(repo, state, fingerprint, folders_key);
+            true
+        }
+        Err(e) => {
+            log::error!("Failed to finish scan session: {}", e);
+            false
+        }
+    }
+}
+
 /// Post-scan cleanup, run on the main connection after the writer connection is
 /// dropped: drop orphaned albums/artists/covers, and record the fingerprint that
 /// future fast-path checks compare to.
-fn finalize_rescan(repo: &dyn LibraryRepository, fingerprint: &str, folders_key: &str) {
+fn finalize_rescan(
+    repo: &dyn LibraryRepository,
+    state: &ScanState,
+    fingerprint: &str,
+    folders_key: &str,
+) {
     settle_derived_rows(repo, "scan");
-    if let Err(e) = repo.set_scan_meta(fingerprint, folders_key) {
+    if !state.outdated.load(Ordering::Acquire)
+        && let Err(e) = repo.set_scan_meta(fingerprint, folders_key)
+    {
         log::error!("Failed to store scan fingerprint: {}", e);
     }
     if let Err(e) = repo.maintain_storage() {
@@ -2641,6 +2683,48 @@ mod tests {
             year: Some(2001),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn a_change_made_during_a_scan_is_rescanned_only_when_that_scan_could_miss_it() {
+        let ws = Workspace::new();
+        ws.add_file("one.flac", "tagged_basic.flac");
+        ws.scan();
+        let state = ScanState::default();
+        let fingerprint = ws.disk_fingerprint();
+        let folders_key = ScanScope::probe(&ws.repo, &ws.folders()).folders_key();
+        let up_to_date = || state.is_up_to_date(&ws.repo, &fingerprint, &folders_key);
+        let finish = || {
+            let session = ws.repo.open_scan_session().unwrap();
+            finish_scan(&ws.repo, &state, session, &fingerprint, &folders_key)
+        };
+
+        state.mark_outdated(&ws.repo);
+        assert!(!up_to_date());
+        assert!(finish());
+        assert!(up_to_date());
+
+        state.mark_outdated(&ws.repo);
+        finalize_rescan(&ws.repo, &state, &fingerprint, &folders_key);
+        assert_eq!(ws.repo.scan_fingerprint().unwrap(), None);
+
+        ws.mark_in_sync();
+        assert!(!up_to_date());
+        assert_eq!(ws.repo.scan_fingerprint().unwrap(), None);
+        assert!(finish());
+        assert!(up_to_date());
+    }
+
+    #[test]
+    fn a_tag_edit_does_not_bring_back_a_fingerprint_dropped_meanwhile() {
+        let ws = Workspace::new();
+        ws.add_file("one.flac", "tagged_basic.flac");
+        ws.scan();
+        ws.mark_in_sync();
+        let baseline = ScanBaseline::capture(&ws.repo, &ws.folders());
+        ScanState::default().mark_outdated(&ws.repo);
+        baseline.rebaseline(&ws.repo);
+        assert_eq!(ws.repo.scan_fingerprint().unwrap(), None);
     }
 
     #[test]

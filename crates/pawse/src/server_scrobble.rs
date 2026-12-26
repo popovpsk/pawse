@@ -232,7 +232,6 @@ mod tests {
                 duration_ms: Some(713_000),
                 ..Default::default()
             }],
-            &[],
         )
         .unwrap();
         let item = repo

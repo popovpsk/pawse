@@ -64,7 +64,7 @@ impl Rig {
         };
         SqliteLibrary::open_at(&self.path)
             .unwrap()
-            .apply_remote_listing(self.source_id, &[song], &[])
+            .apply_remote_listing(self.source_id, &[song])
             .unwrap();
     }
 

@@ -16,9 +16,9 @@ pub use models::{
     Album, AlbumSearchEntry, AlbumSummary, Artist, ArtistGrouping, ArtistInfoRow, ArtistSummary,
     ArtistTitles, CoverArt, FilePlaylist, FilePlaylistChanges, GenreSort, GenreSummary,
     LocalFolder, NewTrack, PlayStats, PlayTally, Playlist, PlaylistSummary, RecentPlay,
-    RemoteCover, RemoteSong, RemoteSource, RemoteSyncReport, ScanLyrics, ScanTrack, ServerGain,
-    SoundGenres, SourceSummary, StoredLoudness, StoredLyrics, Track, TrackAnalysis, TrackListing,
-    lyrics_source,
+    RemoteCover, RemoteSong, RemoteSongCover, RemoteSource, RemoteSyncReport, ScanLyrics,
+    ScanTrack, ServerGain, SoundGenres, SourceSummary, StoredLoudness, StoredLyrics, Track,
+    TrackAnalysis, TrackListing, lyrics_source,
 };
 pub use repository::{LibraryRepository, ScanWrite};
 pub use sqlite::{SqliteLibrary, clean_album_title, compute_sort_name, sha256_hex};
@@ -2657,7 +2657,7 @@ mod tests {
             year: Some(2005),
             ..remote_song(&format!("s{n}"), &format!("Server {n}"))
         };
-        lib.apply_remote_listing(source, &[song(4), song(5)], &[])
+        lib.apply_remote_listing(source, &[song(4), song(5)])
             .unwrap();
         lib.reconcile_local_sources(&folders(&["/m"])).unwrap();
         scan(
@@ -3887,14 +3887,14 @@ mod tests {
                 song("three", "Three", 241_000),
             ];
             if server_first {
-                lib.apply_remote_listing(source, &songs, &[]).unwrap();
+                lib.apply_remote_listing(source, &songs).unwrap();
                 scan(&lib, vec![]);
                 lib.reconcile_local_sources(&folders(&["/music"])).unwrap();
                 scan(&lib, tracks);
             } else {
                 lib.reconcile_local_sources(&folders(&["/music"])).unwrap();
                 scan(&lib, tracks.clone());
-                lib.apply_remote_listing(source, &songs, &[]).unwrap();
+                lib.apply_remote_listing(source, &songs).unwrap();
                 scan(&lib, tracks);
             }
             assert_eq!(
@@ -3933,7 +3933,6 @@ mod tests {
                 remote_cue("img", 60_000, "Two"),
                 solo,
             ],
-            &[],
         )
         .unwrap();
         let sizes = lib
@@ -3953,7 +3952,7 @@ mod tests {
             remote_cue("img", 60_000, "Two"),
             remote_song("solo", "Solo"),
         ];
-        let first = lib.apply_remote_listing(source, &songs, &[]).unwrap();
+        let first = lib.apply_remote_listing(source, &songs).unwrap();
         assert_eq!((first.total, first.added), (3, 3));
         scan(&lib, vec![]);
         let mut tracks: Vec<(String, String, i32)> = lib
@@ -3976,9 +3975,9 @@ mod tests {
                 ("Two".to_string(), image, 60_000),
             ]
         );
-        let again = lib.apply_remote_listing(source, &songs, &[]).unwrap();
+        let again = lib.apply_remote_listing(source, &songs).unwrap();
         assert_eq!((again.added, again.updated, again.retired), (0, 0, 0));
-        let fewer = lib.apply_remote_listing(source, &songs[..1], &[]).unwrap();
+        let fewer = lib.apply_remote_listing(source, &songs[..1]).unwrap();
         assert_eq!(fewer.retired, 2);
     }
 
@@ -4007,7 +4006,6 @@ mod tests {
                     remote_cue("img", 0, "Track 01"),
                     remote_cue("img", 60_000, "Track 02"),
                 ],
-                &[],
             )
             .unwrap();
         assert_eq!((report.added, report.adopted), (0, 2));
@@ -4037,8 +4035,7 @@ mod tests {
         let mut split = remote_song("two", "Two");
         split.size = Some(777_000);
         split.duration_ms = Some(60_000);
-        lib.apply_remote_listing(source, &[image, split], &[])
-            .unwrap();
+        lib.apply_remote_listing(source, &[image, split]).unwrap();
         scan(&lib, tracks);
         assert_eq!(
             paths(&lib),
@@ -4089,7 +4086,7 @@ mod tests {
             song.duration_ms = Some(120_000);
             let local = untagged("/music/01.flac", "01");
             if server_first {
-                lib.apply_remote_listing(source, std::slice::from_ref(&song), &[])
+                lib.apply_remote_listing(source, std::slice::from_ref(&song))
                     .unwrap();
                 scan(&lib, vec![]);
                 lib.reconcile_local_sources(&folders(&["/music"])).unwrap();
@@ -4097,7 +4094,7 @@ mod tests {
             } else {
                 lib.reconcile_local_sources(&folders(&["/music"])).unwrap();
                 scan(&lib, vec![local.clone()]);
-                lib.apply_remote_listing(source, std::slice::from_ref(&song), &[])
+                lib.apply_remote_listing(source, std::slice::from_ref(&song))
                     .unwrap();
                 scan(&lib, vec![local]);
             }
@@ -4132,10 +4129,10 @@ mod tests {
         let (jellyfin, subsonic) = (id_of_kind("jellyfin"), id_of_kind("subsonic"));
         assert!(jellyfin < subsonic);
 
-        lib.apply_remote_listing(subsonic, &[remote_song("s1", "A")], &[])
+        lib.apply_remote_listing(subsonic, &[remote_song("s1", "A")])
             .unwrap();
         let report = lib
-            .apply_remote_listing(jellyfin, &[remote_song("j1", "A")], &[])
+            .apply_remote_listing(jellyfin, &[remote_song("j1", "A")])
             .unwrap();
         assert_eq!((report.added, report.adopted), (0, 1));
         scan(&lib, vec![]);
@@ -4198,7 +4195,7 @@ mod tests {
         let (lib, path) = create_test_db();
         let ids = servers(&lib, &["me@http://one", "me@http://two"]);
         let (one, two) = (ids[0], ids[1]);
-        lib.apply_remote_listing(one, &[remote_song("a1", "A")], &[])
+        lib.apply_remote_listing(one, &[remote_song("a1", "A")])
             .unwrap();
         scan(&lib, vec![]);
         let a = id_of(&lib, &remote::locator(one, "a1", "flac"));
@@ -4206,7 +4203,7 @@ mod tests {
 
         lib.set_source_available(one, false).unwrap();
         let report = lib
-            .apply_remote_listing(two, &[remote_song("b7", "A")], &[])
+            .apply_remote_listing(two, &[remote_song("b7", "A")])
             .unwrap();
         assert_eq!((report.added, report.adopted), (0, 1));
         scan(&lib, vec![]);
@@ -4238,8 +4235,7 @@ mod tests {
         transcoded.album = Some("Album (Deluxe)".into());
         transcoded.size = Some(1);
         transcoded.duration_ms = Some(181_000);
-        lib.apply_remote_listing(source, &[transcoded], &[])
-            .unwrap();
+        lib.apply_remote_listing(source, &[transcoded]).unwrap();
         scan(&lib, vec![scan_track("/music/a.flac", "A")]);
         assert_eq!(paths(&lib).len(), 2);
 
@@ -4307,7 +4303,7 @@ mod tests {
         let (lib, _path) = create_test_db();
         let source = server(&lib);
         let report = lib
-            .apply_remote_listing(source, &[remote_song("s1", "Remote")], &[])
+            .apply_remote_listing(source, &[remote_song("s1", "Remote")])
             .unwrap();
         assert_eq!((report.added, report.adopted), (1, 0));
         scan(&lib, vec![]);
@@ -4339,7 +4335,7 @@ mod tests {
         let source = server(&lib);
 
         let report = lib
-            .apply_remote_listing(source, &[remote_song("s1", "A")], &[])
+            .apply_remote_listing(source, &[remote_song("s1", "A")])
             .unwrap();
         assert_eq!((report.added, report.adopted), (0, 1));
         scan(&lib, vec![scan_track("/music/x/a.flac", "A")]);
@@ -4367,7 +4363,6 @@ mod tests {
         lib.apply_remote_listing(
             source,
             &[remote_song("s1", "A"), remote_song("s2", "Only Remote")],
-            &[],
         )
         .unwrap();
         scan(&lib, vec![scan_track("/music/x/a.flac", "A")]);
@@ -4389,7 +4384,7 @@ mod tests {
         scan(&lib, vec![scan_track("/music/x/a.flac", "A")]);
         let id = id_of(&lib, "/music/x/a.flac");
         let source = server(&lib);
-        lib.apply_remote_listing(source, &[remote_song("s1", "A")], &[])
+        lib.apply_remote_listing(source, &[remote_song("s1", "A")])
             .unwrap();
 
         let remote = remote::locator(source, "s1", "flac");
@@ -4411,7 +4406,7 @@ mod tests {
     fn a_local_file_joins_the_server_track_it_copies() {
         let (lib, _path) = create_test_db();
         let source = server(&lib);
-        lib.apply_remote_listing(source, &[remote_song("s1", "A")], &[])
+        lib.apply_remote_listing(source, &[remote_song("s1", "A")])
             .unwrap();
         scan(&lib, vec![]);
         let remote_id = id_of(&lib, &remote::locator(source, "s1", "flac"));
@@ -4436,7 +4431,6 @@ mod tests {
                 remote_song("s2", "Gone"),
                 remote_song("s3", "Plain"),
             ],
-            &[],
         )
         .unwrap();
         scan(&lib, vec![]);
@@ -4444,7 +4438,7 @@ mod tests {
         lib.set_liked(gone, true).unwrap();
 
         let report = lib
-            .apply_remote_listing(source, &[remote_song("s1", "Keep")], &[])
+            .apply_remote_listing(source, &[remote_song("s1", "Keep")])
             .unwrap();
         assert_eq!(report.retired, 2);
         scan(&lib, vec![]);
@@ -4456,7 +4450,6 @@ mod tests {
         lib.apply_remote_listing(
             source,
             &[remote_song("s1", "Keep"), remote_song("s2", "Gone")],
-            &[],
         )
         .unwrap();
         scan(&lib, vec![]);
@@ -4467,9 +4460,9 @@ mod tests {
     fn an_empty_listing_changes_nothing_while_the_server_had_songs() {
         let (lib, _path) = create_test_db();
         let source = server(&lib);
-        lib.apply_remote_listing(source, &[remote_song("s1", "A")], &[])
+        lib.apply_remote_listing(source, &[remote_song("s1", "A")])
             .unwrap();
-        assert!(lib.apply_remote_listing(source, &[], &[]).is_err());
+        assert!(lib.apply_remote_listing(source, &[]).is_err());
         scan(&lib, vec![]);
         assert_eq!(paths(&lib), vec![remote::locator(source, "s1", "flac")]);
     }
@@ -4478,14 +4471,14 @@ mod tests {
     fn a_song_renamed_on_the_server_keeps_its_like() {
         let (lib, _path) = create_test_db();
         let source = server(&lib);
-        lib.apply_remote_listing(source, &[remote_song("old-id", "A")], &[])
+        lib.apply_remote_listing(source, &[remote_song("old-id", "A")])
             .unwrap();
         scan(&lib, vec![]);
         let id = id_of(&lib, &remote::locator(source, "old-id", "flac"));
         lib.set_liked(id, true).unwrap();
 
         let report = lib
-            .apply_remote_listing(source, &[remote_song("new-id", "A")], &[])
+            .apply_remote_listing(source, &[remote_song("new-id", "A")])
             .unwrap();
         assert_eq!((report.adopted, report.retired), (1, 1));
         scan(&lib, vec![]);
@@ -4498,20 +4491,12 @@ mod tests {
         let (lib, _path) = create_test_db();
         let source = server(&lib);
         let songs = [remote_song("s1", "A")];
-        assert!(
-            lib.apply_remote_listing(source, &songs, &[])
-                .unwrap()
-                .changed()
-        );
-        assert!(
-            !lib.apply_remote_listing(source, &songs, &[])
-                .unwrap()
-                .changed()
-        );
+        assert!(lib.apply_remote_listing(source, &songs).unwrap().changed());
+        assert!(!lib.apply_remote_listing(source, &songs).unwrap().changed());
         let mut retagged = songs.clone();
         retagged[0].title = "A (Remastered)".into();
         assert!(
-            lib.apply_remote_listing(source, &retagged, &[])
+            lib.apply_remote_listing(source, &retagged)
                 .unwrap()
                 .changed()
         );
@@ -4527,66 +4512,159 @@ mod tests {
         live.album = Some("Live at Somewhere".into());
         live.duration_ms = Some(181_000);
         live.size = Some(1);
-        let report = lib.apply_remote_listing(source, &[live], &[]).unwrap();
+        let report = lib.apply_remote_listing(source, &[live]).unwrap();
         assert_eq!((report.added, report.adopted), (1, 0));
         scan(&lib, vec![scan_track("/music/studio/a.flac", "A")]);
         assert_eq!(paths(&lib).len(), 2);
         assert_eq!(count_rows(&path, "SELECT COUNT(*) FROM media_items"), 2);
     }
 
+    fn server_cover(seed: u8) -> RemoteCover {
+        let jpeg = make_test_jpeg(&[seed, 2, 3]);
+        let thumbs = crate::thumbnail::generate_thumbnails(&jpeg).unwrap();
+        RemoteCover {
+            hash: sha256_hex(&jpeg),
+            small: thumbs.small,
+            large: thumbs.large,
+            source_path: "subsonic-cover://1/c".into(),
+        }
+    }
+
+    fn song_cover(song: &str, cover_key: &str, cover: Option<&RemoteCover>) -> RemoteSongCover {
+        RemoteSongCover {
+            song_key: song.into(),
+            start_offset_ms: None,
+            cover_key: cover_key.into(),
+            cover_hash: cover.map(|cover| cover.hash.clone()),
+        }
+    }
+
     #[test]
-    fn server_covers_arrive_with_the_listing() {
+    fn a_batch_of_server_covers_reaches_its_songs_only_and_survives_the_orphan_cleanup() {
         let (lib, _path) = create_test_db();
         let source = server(&lib);
-        let jpeg = make_test_jpeg(&[1, 2, 3]);
-        let thumbs = crate::thumbnail::generate_thumbnails(&jpeg).unwrap();
-        let hash = sha256_hex(&jpeg);
-        let mut song = remote_song("s1", "A");
-        song.cover_hash = Some(hash.clone());
         lib.apply_remote_listing(
             source,
-            &[song],
-            &[RemoteCover {
-                hash: hash.clone(),
-                small: thumbs.small,
-                large: thumbs.large,
-                source_path: "subsonic-cover://1/c".into(),
-            }],
+            &[
+                remote_song("s1", "A"),
+                remote_song("s2", "B"),
+                remote_cue("s3", 0, "C"),
+                remote_cue("s3", 60_000, "D"),
+            ],
         )
         .unwrap();
         scan(&lib, vec![]);
+        assert!(!lib.has_unshown_remote_covers(source).unwrap());
+
+        let (first, second) = (server_cover(1), server_cover(200));
+        let mut piece = song_cover("s3", "c3", Some(&second));
+        piece.start_offset_ms = Some(60_000);
+        assert!(
+            lib.apply_remote_covers(
+                source,
+                &[first.clone(), second],
+                &[song_cover("s1", "c1", Some(&first)), piece],
+            )
+            .unwrap()
+        );
         lib.delete_orphaned_albums_and_artists().unwrap();
-        assert!(lib.all_tracks().unwrap()[0].cover_art_id.is_some());
+        let mut keys: Vec<String> = lib
+            .remote_cover_hashes(source)
+            .unwrap()
+            .into_keys()
+            .collect();
+        keys.sort();
+        assert_eq!(keys, ["c1", "c3"]);
+
+        assert!(lib.has_unshown_remote_covers(source).unwrap());
+        scan(&lib, vec![]);
+        assert!(!lib.has_unshown_remote_covers(source).unwrap());
+        let mut covered: Vec<String> = lib
+            .all_tracks()
+            .unwrap()
+            .into_iter()
+            .filter(|track| track.cover_art_id.is_some())
+            .map(|track| track.title)
+            .collect();
+        covered.sort();
+        assert_eq!(covered, ["A", "D"]);
+
+        let dropped = song_cover("s1", "c1_gone", None);
+        assert!(lib.apply_remote_covers(source, &[], &[dropped]).unwrap());
+        assert!(lib.has_unshown_remote_covers(source).unwrap());
+        scan(&lib, vec![]);
+        assert!(!lib.has_unshown_remote_covers(source).unwrap());
+
+        let replacement = server_cover(100);
+        let new = song_cover("s1", "c1_new", Some(&replacement));
+        assert!(
+            lib.apply_remote_covers(source, &[replacement], &[new])
+                .unwrap()
+        );
+        assert!(lib.has_unshown_remote_covers(source).unwrap());
+        scan(&lib, vec![]);
+        assert!(!lib.has_unshown_remote_covers(source).unwrap());
+    }
+
+    #[test]
+    fn a_running_scan_shows_server_covers_stored_after_it_started() {
+        let (lib, _path) = create_test_db();
+        let source = server(&lib);
+        let cover = server_cover(1);
+        lib.apply_remote_listing(source, &[remote_song("s1", "A")])
+            .unwrap();
+        let session = lib.open_scan_session().unwrap();
+        lib.apply_remote_covers(
+            source,
+            std::slice::from_ref(&cover),
+            &[song_cover("s1", "c1", Some(&cover))],
+        )
+        .unwrap();
+        session.finish().unwrap();
+        assert!(!lib.has_unshown_remote_covers(source).unwrap());
+
+        let mut arrival = remote_song("s2", "B");
+        arrival.cover_key = Some("c1".into());
+        arrival.cover_hash = Some(cover.hash.clone());
+        let mut listed = remote_song("s1", "A");
+        listed.cover_key = arrival.cover_key.clone();
+        listed.cover_hash = arrival.cover_hash.clone();
+        lib.apply_remote_listing(source, &[listed, arrival])
+            .unwrap();
+        scan(&lib, vec![]);
+        let tracks = lib.all_tracks().unwrap();
+        assert_eq!(tracks.len(), 2);
+        assert!(tracks.iter().all(|track| track.cover_art_id.is_some()));
     }
 
     #[test]
     fn a_new_cover_key_for_the_same_image_is_remembered_without_counting_as_a_change() {
         let (lib, _path) = create_test_db();
         let source = server(&lib);
-        let jpeg = make_test_jpeg(&[1, 2, 3]);
-        let thumbs = crate::thumbnail::generate_thumbnails(&jpeg).unwrap();
-        let hash = sha256_hex(&jpeg);
+        let cover = server_cover(1);
+        let hash = cover.hash.clone();
         let mut song = remote_song("s1", "A");
-        song.cover_key = Some("al-1_old".into());
-        song.cover_hash = Some(hash.clone());
-        lib.apply_remote_listing(
-            source,
-            std::slice::from_ref(&song),
-            &[RemoteCover {
-                hash: hash.clone(),
-                small: thumbs.small,
-                large: thumbs.large,
-                source_path: "subsonic-cover://1/al-1_old".into(),
-            }],
-        )
-        .unwrap();
-
-        song.cover_key = Some("al-1_new".into());
-        let report = lib.apply_remote_listing(source, &[song], &[]).unwrap();
-        assert!(!report.changed());
+        lib.apply_remote_listing(source, std::slice::from_ref(&song))
+            .unwrap();
+        let old = song_cover("s1", "al-1_old", Some(&cover));
+        assert!(
+            lib.apply_remote_covers(source, std::slice::from_ref(&cover), &[old])
+                .unwrap()
+        );
+        let new = song_cover("s1", "al-1_new", Some(&cover));
+        assert!(!lib.apply_remote_covers(source, &[], &[new]).unwrap());
         assert_eq!(
             lib.remote_cover_hashes(source).unwrap(),
             HashMap::from([("al-1_new".to_string(), hash.clone())])
+        );
+
+        song.cover_key = Some("al-1_newer".into());
+        song.cover_hash = Some(hash.clone());
+        let report = lib.apply_remote_listing(source, &[song]).unwrap();
+        assert!(!report.changed());
+        assert_eq!(
+            lib.remote_cover_hashes(source).unwrap(),
+            HashMap::from([("al-1_newer".to_string(), hash.clone())])
         );
         assert_eq!(
             lib.remote_song_cover_hashes(source).unwrap(),
@@ -4599,7 +4677,7 @@ mod tests {
         let (lib, _path) = create_test_db();
         let source = server(&lib);
         let mut song = remote_song("s1", "A");
-        lib.apply_remote_listing(source, std::slice::from_ref(&song), &[])
+        lib.apply_remote_listing(source, std::slice::from_ref(&song))
             .unwrap();
         assert!(lib.server_gains().unwrap().is_empty());
         let item = lib
@@ -4608,7 +4686,7 @@ mod tests {
 
         song.gain_db = Some(-7.5);
         let report = lib
-            .apply_remote_listing(source, std::slice::from_ref(&song), &[])
+            .apply_remote_listing(source, std::slice::from_ref(&song))
             .unwrap();
         assert!(!report.changed());
         assert_eq!(
@@ -4621,7 +4699,7 @@ mod tests {
         );
 
         song.gain_db = None;
-        lib.apply_remote_listing(source, &[song], &[]).unwrap();
+        lib.apply_remote_listing(source, &[song]).unwrap();
         assert!(lib.server_gains().unwrap().is_empty());
     }
 
@@ -4633,11 +4711,11 @@ mod tests {
             gain_db: Some(-3.0),
             ..remote_song(key, title)
         };
-        lib.apply_remote_listing(source, &[gained("s1", "A"), gained("s2", "B")], &[])
+        lib.apply_remote_listing(source, &[gained("s1", "A"), gained("s2", "B")])
             .unwrap();
         assert_eq!(lib.server_gains().unwrap().len(), 2);
 
-        lib.apply_remote_listing(source, &[gained("s1", "A")], &[])
+        lib.apply_remote_listing(source, &[gained("s1", "A")])
             .unwrap();
         let kept = lib
             .items_for_remote_keys(source, &["s1".to_string()])
@@ -4658,7 +4736,7 @@ mod tests {
     fn removing_the_server_hides_its_tracks_and_keeps_user_data() {
         let (lib, _path) = create_test_db();
         let source = server(&lib);
-        lib.apply_remote_listing(source, &[remote_song("s1", "A")], &[])
+        lib.apply_remote_listing(source, &[remote_song("s1", "A")])
             .unwrap();
         scan(&lib, vec![]);
         let id = id_of(&lib, &remote::locator(source, "s1", "flac"));
@@ -6579,7 +6657,7 @@ mod tests {
         let source = server(&lib);
         let mut song = remote_song("k", "Song");
         song.genre = Some("Rock; Pop/rock, Unknown".into());
-        lib.apply_remote_listing(source, &[song], &[]).unwrap();
+        lib.apply_remote_listing(source, &[song]).unwrap();
         scan(&lib, vec![]);
 
         let id = id_of_title(&lib, "Song");

@@ -5,9 +5,9 @@ use crate::models::{
     AlbumSearchEntry, AlbumSummary, ArtistGrouping, ArtistInfoRow, ArtistSummary, ArtistTitles,
     CoverArt, DeliveryOutcome, FilePlaylist, FilePlaylistChanges, GenreSort, GenreSummary,
     LocalFolder, NewLove, NewPlay, NewTrack, PendingLove, PendingPlay, PlayStats, PlayTally,
-    PlaylistSummary, RecentPlay, RemoteCover, RemoteSong, RemoteSource, RemoteSyncReport,
-    ScanTrack, ServerGain, SoundGenres, SourceSummary, StoredLoudness, StoredLyrics, Track,
-    TrackAnalysis, TrackListing,
+    PlaylistSummary, RecentPlay, RemoteCover, RemoteSong, RemoteSongCover, RemoteSource,
+    RemoteSyncReport, ScanTrack, ServerGain, SoundGenres, SourceSummary, StoredLoudness,
+    StoredLyrics, Track, TrackAnalysis, TrackListing,
 };
 
 /// A batched, single-transaction sink for a full rescan. Implementations own a
@@ -189,8 +189,14 @@ pub trait LibraryRepository: Send + Sync {
         &self,
         source_id: i64,
         songs: &[RemoteSong],
-        covers: &[RemoteCover],
     ) -> Result<RemoteSyncReport>;
+    fn apply_remote_covers(
+        &self,
+        source_id: i64,
+        covers: &[RemoteCover],
+        songs: &[RemoteSongCover],
+    ) -> Result<bool>;
+    fn has_unshown_remote_covers(&self, source_id: i64) -> Result<bool>;
     fn items_for_remote_keys(&self, source_id: i64, keys: &[String]) -> Result<Vec<i64>>;
     fn items_by_remote_key(&self, source_id: i64, keys: &[String]) -> Result<HashMap<String, i64>>;
     fn remote_key_for_item(&self, source_id: i64, item_id: i64) -> Result<Option<String>>;

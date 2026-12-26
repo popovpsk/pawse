@@ -229,6 +229,14 @@ pub struct RemoteCover {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteSongCover {
+    pub song_key: String,
+    pub start_offset_ms: Option<i64>,
+    pub cover_key: String,
+    pub cover_hash: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RemoteSource {
     pub uri: String,
     pub name: String,
