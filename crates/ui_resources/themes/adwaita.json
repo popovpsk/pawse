@@ -216,7 +216,7 @@
         "accent.background": "#444448",
         "accent.foreground": "#FFFFFF",
 
-        "muted.background": "#2E2E32",
+        "muted.background": "#3D3D41",
         "muted.foreground": "#9B9B9E",
 
         "danger.background": "#C01C28",
