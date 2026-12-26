@@ -157,7 +157,9 @@ pub fn reconcile_sources(cx: &mut App) {
         cx.global::<SettingsStore>().music_folders(),
         &queue,
     );
-    services.remote_media.set_servers(reconciled.configs);
+    if let Some(configs) = reconciled.configs {
+        services.remote_media.set_servers(configs);
+    }
     crate::services::drop_from_restored_queue(&orphans, cx);
 }
 
@@ -205,9 +207,9 @@ fn next_source_update(cx: &mut App) -> Option<(Arc<LibraryService>, Vec<RemoteSe
 }
 
 fn finish_source_update(reconciled: Reconciled, cx: &mut App) -> bool {
-    cx.global::<Services>()
-        .remote_media
-        .set_servers(reconciled.configs);
+    if let Some(configs) = reconciled.configs {
+        cx.global::<Services>().remote_media.set_servers(configs);
+    }
     let update = cx.global_mut::<SourceUpdate>();
     update.changed |= reconciled.changed;
     update.requested |= reconciled.failed;

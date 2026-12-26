@@ -4749,6 +4749,49 @@ mod tests {
     }
 
     #[test]
+    fn covers_for_a_disabled_server_are_ignored() {
+        let (lib, _path) = create_test_db();
+        let source = server(&lib);
+        lib.apply_remote_listing(source, &[remote_song("s1", "A")])
+            .unwrap();
+        servers(&lib, &[]);
+        let cover = server_cover(1);
+        assert!(
+            !lib.apply_remote_covers(
+                source,
+                std::slice::from_ref(&cover),
+                &[song_cover("s1", "c1", Some(&cover))],
+            )
+            .unwrap()
+        );
+        assert!(lib.cover_art_hashes().unwrap().is_empty());
+        assert!(lib.remote_cover_hashes(source).unwrap().is_empty());
+    }
+
+    #[test]
+    fn retired_or_prefix_colliding_keys_do_not_report_unshown_covers() {
+        let (lib, _path) = create_test_db();
+        let source = server(&lib);
+        lib.apply_remote_listing(source, &[remote_song("10", "A")])
+            .unwrap();
+        scan(&lib, vec![]);
+
+        let cover = server_cover(1);
+        let mut renamed = remote_song("10.1", "A");
+        renamed.cover_key = Some("c1".into());
+        renamed.cover_hash = Some(cover.hash.clone());
+        lib.apply_remote_listing(source, &[renamed]).unwrap();
+        lib.apply_remote_covers(
+            source,
+            std::slice::from_ref(&cover),
+            &[song_cover("10.1", "c1", Some(&cover))],
+        )
+        .unwrap();
+        scan(&lib, vec![]);
+        assert!(!lib.has_unshown_remote_covers(source).unwrap());
+    }
+
+    #[test]
     fn a_running_scan_shows_server_covers_stored_after_it_started() {
         let (lib, _path) = create_test_db();
         let source = server(&lib);

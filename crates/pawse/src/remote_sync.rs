@@ -16,7 +16,7 @@ use crate::servers::{
 };
 
 pub struct Reconciled {
-    pub configs: HashMap<i64, RemoteConfig>,
+    pub configs: Option<HashMap<i64, RemoteConfig>>,
     pub changed: bool,
     pub failed: bool,
 }
@@ -41,14 +41,22 @@ pub fn reconcile(repo: &dyn LibraryRepository, servers: &[RemoteServer]) -> Reco
             }
         }
     }
-    let ids = source_ids(repo);
-    let configs = servers
-        .iter()
-        .filter_map(|server| {
-            ids.get(&server.key())
-                .map(|id| (*id, server.config.clone()))
-        })
-        .collect();
+    let configs = match enabled_source_ids(repo) {
+        Ok(ids) => Some(
+            servers
+                .iter()
+                .filter_map(|server| {
+                    ids.get(&server.key())
+                        .map(|id| (*id, server.config.clone()))
+                })
+                .collect(),
+        ),
+        Err(e) => {
+            log::error!("Failed to read sources after reconcile: {e}");
+            failed = true;
+            None
+        }
+    };
     Reconciled {
         configs,
         changed,
@@ -56,16 +64,20 @@ pub fn reconcile(repo: &dyn LibraryRepository, servers: &[RemoteServer]) -> Reco
     }
 }
 
-pub fn source_ids(repo: &dyn LibraryRepository) -> HashMap<String, i64> {
-    repo.sources()
-        .unwrap_or_default()
+fn enabled_source_ids(repo: &dyn LibraryRepository) -> music_library::Result<HashMap<String, i64>> {
+    Ok(repo
+        .sources()?
         .into_iter()
         .filter(|source| source.enabled)
         .filter_map(|source| {
             let kind = ServerKind::parse(&source.kind)?;
             Some((source_key(kind, &source.uri), source.id))
         })
-        .collect()
+        .collect())
+}
+
+pub fn source_ids(repo: &dyn LibraryRepository) -> HashMap<String, i64> {
+    enabled_source_ids(repo).unwrap_or_default()
 }
 
 pub fn orphaned_tracks(
@@ -74,21 +86,23 @@ pub fn orphaned_tracks(
     folders: &[PathBuf],
     tracks: &[Rc<Track>],
 ) -> HashSet<i64> {
-    if reconciled.failed {
+    let Some(configs) = (!reconciled.failed)
+        .then_some(reconciled.configs.as_ref())
+        .flatten()
+    else {
         return HashSet::new();
-    }
+    };
     let removed: Vec<i64> = tracks
         .iter()
         .filter(|track| {
             track
                 .remote()
-                .is_some_and(|remote| !reconciled.configs.contains_key(&remote.source_id))
+                .is_some_and(|remote| !configs.contains_key(&remote.source_id))
         })
         .map(|track| track.id)
         .collect();
-    let listed = |source: &SourceSummary| {
-        source.track_count > 0 || !reconciled.configs.contains_key(&source.id)
-    };
+    let listed =
+        |source: &SourceSummary| source.track_count > 0 || !configs.contains_key(&source.id);
     if removed.is_empty()
         || !crate::library_service::folders_scanned(repo, folders)
         || !repo
@@ -538,6 +552,9 @@ fn fetch_covers_by(
                 }
                 last_store = Instant::now();
             } else if batch.keys > 0 && last_store.elapsed() >= pace.store_every {
+                if !is_enabled(repo, source_id) {
+                    break;
+                }
                 match repo.try_apply_remote_covers(source_id, &batch.covers, &batch.songs) {
                     Ok(stored) => {
                         changed |= stored;
@@ -829,7 +846,7 @@ mod tests {
         scan_local(&repo, vec![local_track()]);
         let url = stub_server();
         let servers = vec![server(&url)];
-        let configs = reconcile(&repo, &servers).configs;
+        let configs = reconcile(&repo, &servers).configs.unwrap();
         let (&source_id, _) = configs.iter().next().unwrap();
 
         let outcome = sync(&repo, source_id, &servers[0].config);
@@ -866,7 +883,7 @@ mod tests {
         scan_local(&repo, vec![local_track()]);
         let url = stub_server();
         let servers = vec![server(&url)];
-        let configs = reconcile(&repo, &servers).configs;
+        let configs = reconcile(&repo, &servers).configs.unwrap();
         let (&source_id, _) = configs.iter().next().unwrap();
         sync(&repo, source_id, &servers[0].config).result.unwrap();
         scan_local(&repo, vec![local_track()]);
@@ -955,7 +972,7 @@ mod tests {
 
     fn subsonic_source(repo: &SqliteLibrary, url: &str) -> (i64, RemoteConfig) {
         let servers = vec![server(url)];
-        let configs = reconcile(repo, &servers).configs;
+        let configs = reconcile(repo, &servers).configs.unwrap();
         let (&source_id, _) = configs.iter().next().unwrap();
         (source_id, servers[0].config.clone())
     }
@@ -1360,7 +1377,7 @@ mod tests {
             listener.local_addr().unwrap().port()
         });
         let servers = vec![server(&dead)];
-        let configs = reconcile(&repo, &servers).configs;
+        let configs = reconcile(&repo, &servers).configs.unwrap();
         let (&source_id, _) = configs.iter().next().unwrap();
 
         let live = sync(&repo, source_id, &servers[0].config);
@@ -1469,7 +1486,7 @@ mod tests {
                 }),
             },
         ];
-        let configs = reconcile(&repo, &servers).configs;
+        let configs = reconcile(&repo, &servers).configs.unwrap();
         assert_eq!(configs.len(), 2);
         let (&source_id, config) = configs
             .iter()
@@ -1550,7 +1567,8 @@ mod tests {
         let url = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
         drop(listener);
         let servers = vec![server(&url)];
-        let (&source_id, _) = reconcile(&repo, &servers).configs.iter().next().unwrap();
+        let configs = reconcile(&repo, &servers).configs.unwrap();
+        let (&source_id, _) = configs.iter().next().unwrap();
 
         let outcome = sync(&repo, source_id, &servers[0].config);
         assert!(matches!(outcome.result, Err(RemoteError::Unreachable(_))));

@@ -78,6 +78,13 @@ impl ScanState {
             && matches!(repo.scan_folders(), Ok(Some(f)) if f == folders_key)
             && matches!(repo.has_unplaced_media(), Ok(false))
     }
+
+    fn has_stale_catalog(&self, repo: &dyn LibraryRepository) -> bool {
+        repo.has_tracks().unwrap_or(false)
+            || self.outdated.load(Ordering::Acquire)
+            || (matches!(repo.scan_fingerprint(), Ok(None))
+                && matches!(repo.scan_folders(), Ok(Some(_))))
+    }
 }
 
 #[derive(Clone)]
@@ -804,6 +811,10 @@ impl LibraryService {
         self.repo.has_tracks().unwrap_or(false)
     }
 
+    pub fn has_stale_catalog(&self) -> bool {
+        self.scan_state.has_stale_catalog(&*self.repo)
+    }
+
     pub fn album_search_entries(&self) -> Vec<music_library::AlbumSearchEntry> {
         self.repo.album_search_entries().unwrap_or_default()
     }
@@ -982,9 +993,10 @@ impl LibraryService {
     ) {
         let repo = self.repo.clone();
         let event_tx = self.event_tx.clone();
+        let scan_state = self.scan_state.clone();
         self.executor
             .spawn(async move {
-                let baseline = ScanBaseline::capture(&*repo, &folders);
+                let baseline = ScanBaseline::capture(&*repo, &scan_state, &folders);
 
                 let lrc_path = audio_path.with_extension("lrc");
                 if let Err(e) = std::fs::write(&lrc_path, &text) {
@@ -1003,7 +1015,7 @@ impl LibraryService {
                     let _ = event_tx.send(LibraryEvent::LyricsChanged { track_id });
                 }
 
-                baseline.rebaseline(&*repo);
+                baseline.rebaseline(&*repo, &scan_state);
             })
             .detach();
     }
@@ -1024,7 +1036,7 @@ impl LibraryService {
                     log::error!("Tag edit requested for unknown track {}", track_id);
                     return;
                 };
-                let baseline = ScanBaseline::capture(&*repo, &folders);
+                let baseline = ScanBaseline::capture(&*repo, &scan_state, &folders);
                 let path = PathBuf::from(&track.path);
 
                 match apply_track_tags(&*repo, track_id, &path, &edits) {
@@ -1046,7 +1058,7 @@ impl LibraryService {
 
                 let _ = event_tx.send(LibraryEvent::TagsSaved);
                 let _ = event_tx.send(LibraryEvent::CatalogChanged);
-                baseline.rebaseline(&*repo);
+                baseline.rebaseline(&*repo, &scan_state);
             })
             .detach();
     }
@@ -1069,7 +1081,7 @@ impl LibraryService {
                     return;
                 }
 
-                let baseline = ScanBaseline::capture(&*repo, &folders);
+                let baseline = ScanBaseline::capture(&*repo, &scan_state, &folders);
                 let written = match apply_album_tags(&*repo, &tracks, &edits) {
                     Ok(written) => written,
                     Err((path, e)) => {
@@ -1084,7 +1096,7 @@ impl LibraryService {
                 let _ = event_tx.send(LibraryEvent::TagsSaved);
                 let _ = event_tx.send(LibraryEvent::CatalogChanged);
                 if written > 0 {
-                    baseline.rebaseline(&*repo);
+                    baseline.rebaseline(&*repo, &scan_state);
                 }
             })
             .detach();
@@ -2091,11 +2103,12 @@ struct ScanBaseline {
 }
 
 impl ScanBaseline {
-    fn capture(repo: &dyn LibraryRepository, folders: &[PathBuf]) -> Self {
+    fn capture(repo: &dyn LibraryRepository, state: &ScanState, folders: &[PathBuf]) -> Self {
         let scope = ScanScope::probe(repo, folders);
         let folders_key = scope.folders_key();
         let pre = music_indexer::collect_sources(&scope.available).fingerprint;
-        let up_to_date = matches!(repo.scan_fingerprint(), Ok(Some(fp)) if fp == pre)
+        let up_to_date = !state.outdated.load(Ordering::Acquire)
+            && matches!(repo.scan_fingerprint(), Ok(Some(fp)) if fp == pre)
             && matches!(repo.scan_folders(), Ok(Some(f)) if f == folders_key);
         Self {
             up_to_date,
@@ -2104,17 +2117,18 @@ impl ScanBaseline {
         }
     }
 
-    fn rebaseline(&self, repo: &dyn LibraryRepository) {
-        if !self.up_to_date || !matches!(repo.scan_fingerprint(), Ok(Some(_))) {
+    fn rebaseline(&self, repo: &dyn LibraryRepository, state: &ScanState) {
+        if !self.up_to_date
+            || state.outdated.load(Ordering::Acquire)
+            || !matches!(repo.scan_fingerprint(), Ok(Some(_)))
+        {
             return;
         }
         let post = music_indexer::collect_sources(&self.scope.available).fingerprint;
-        if let Err(e) = repo.set_scan_meta(&post, &self.folders_key) {
-            log::error!(
-                "Failed to re-baseline scan fingerprint after a file write: {}",
-                e
-            );
+        if !matches!(repo.scan_fingerprint(), Ok(Some(_))) {
+            return;
         }
+        store_fingerprint(repo, state, &post, &self.folders_key);
     }
 }
 
@@ -2434,6 +2448,7 @@ fn finish_scan(
             true
         }
         Err(e) => {
+            state.flag_outdated();
             log::error!("Failed to finish scan session: {}", e);
             false
         }
@@ -2782,10 +2797,28 @@ mod tests {
         ws.add_file("one.flac", "tagged_basic.flac");
         ws.scan();
         ws.mark_in_sync();
-        let baseline = ScanBaseline::capture(&ws.repo, &ws.folders());
-        ScanState::default().mark_outdated(&ws.repo);
-        baseline.rebaseline(&ws.repo);
+        let state = ScanState::default();
+        let baseline = ScanBaseline::capture(&ws.repo, &state, &ws.folders());
+        state.mark_outdated(&ws.repo);
+        baseline.rebaseline(&ws.repo, &state);
         assert_eq!(ws.repo.scan_fingerprint().unwrap(), None);
+    }
+
+    #[test]
+    fn an_empty_catalog_with_a_dropped_fingerprint_still_needs_a_launch_scan() {
+        let ws = Workspace::new();
+        let state = ScanState::default();
+        assert!(!state.has_stale_catalog(&ws.repo));
+
+        ws.repo.set_scan_meta("empty", "").unwrap();
+        assert!(!state.has_stale_catalog(&ws.repo));
+
+        ws.repo.invalidate_scan_fingerprint().unwrap();
+        assert!(state.has_stale_catalog(&ws.repo));
+
+        ws.repo.set_scan_meta("empty", "").unwrap();
+        state.flag_outdated();
+        assert!(state.has_stale_catalog(&ws.repo));
     }
 
     #[test]
@@ -3648,10 +3681,11 @@ mod tests {
         let track_id = ws.track_id(&path);
         ws.mark_in_sync();
 
-        let baseline = ScanBaseline::capture(&ws.repo, &ws.folders());
+        let state = ScanState::default();
+        let baseline = ScanBaseline::capture(&ws.repo, &state, &ws.folders());
         tag_writer::write_metadata(&path, &edits_titled("Renamed")).unwrap();
         reindex_one(&ws.repo, track_id, &path).unwrap();
-        baseline.rebaseline(&ws.repo);
+        baseline.rebaseline(&ws.repo, &state);
 
         assert_eq!(
             ws.repo.scan_fingerprint().unwrap().as_deref(),
@@ -3670,10 +3704,11 @@ mod tests {
             .set_scan_meta("someone-else-changed-the-disk", "")
             .unwrap();
 
-        let baseline = ScanBaseline::capture(&ws.repo, &ws.folders());
+        let state = ScanState::default();
+        let baseline = ScanBaseline::capture(&ws.repo, &state, &ws.folders());
         tag_writer::write_metadata(&path, &edits_titled("Renamed")).unwrap();
         reindex_one(&ws.repo, track_id, &path).unwrap();
-        baseline.rebaseline(&ws.repo);
+        baseline.rebaseline(&ws.repo, &state);
 
         assert_eq!(
             ws.repo.scan_fingerprint().unwrap().as_deref(),

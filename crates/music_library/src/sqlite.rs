@@ -1219,6 +1219,17 @@ fn apply_remote_covers(
     songs: &[RemoteSongCover],
 ) -> Result<bool> {
     let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let enabled: bool = tx
+        .query_row(
+            "SELECT enabled FROM sources WHERE id = ?1",
+            [source_id],
+            |row| row.get(0),
+        )
+        .optional()?
+        .unwrap_or(false);
+    if !enabled {
+        return Ok(false);
+    }
     let mut changed = 0;
     {
         let mut insert = tx.prepare(
@@ -3681,11 +3692,12 @@ impl LibraryRepository for SqliteLibrary {
         apply_pragmas(&conn)?;
         conn.query_row(
             "SELECT EXISTS(SELECT 1 FROM tracks t \
-             JOIN media_bindings b ON b.item_id = t.id AND b.source_id = ?1 \
+             JOIN media_bindings b ON b.item_id = t.id AND b.source_id = ?1 AND b.present = 1 \
              JOIN remote_tracks rt ON rt.binding_id = b.id \
              LEFT JOIN cover_art c ON c.hash = rt.cover_hash \
              WHERE t.cover_art_id IS NOT c.id AND t.start_offset_ms = b.start_offset_ms \
-             AND instr(t.path, ?2 || b.source_key || '.') = 1)",
+             AND instr(t.path, ?2 || b.source_key || '.') = 1 \
+             AND instr(substr(t.path, length(?2 || b.source_key) + 2), '.') = 0)",
             rusqlite::params![source_id, format!("{}{source_id}/", crate::remote::SCHEME)],
             |row| row.get(0),
         )

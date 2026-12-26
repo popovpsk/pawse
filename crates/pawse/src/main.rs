@@ -199,7 +199,7 @@ fn open_main_window(
                     cx.global::<crate::settings_store::SettingsStore>(),
                 );
                 let library = cx.global::<Services>().library.clone();
-                if !folders.is_empty() || has_servers || library.has_tracks() {
+                if !folders.is_empty() || has_servers || library.has_stale_catalog() {
                     library.clear_and_rescan(folders);
                 }
                 crate::library_watcher::rebuild(cx);
