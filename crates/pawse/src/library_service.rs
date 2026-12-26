@@ -53,8 +53,12 @@ struct ScanState {
 }
 
 impl ScanState {
-    fn mark_outdated(&self, repo: &dyn LibraryRepository) {
+    fn flag_outdated(&self) {
         self.outdated.store(true, Ordering::Release);
+    }
+
+    fn mark_outdated(&self, repo: &dyn LibraryRepository) {
+        self.flag_outdated();
         if let Err(e) = repo.invalidate_scan_fingerprint() {
             log::error!("Failed to invalidate scan fingerprint: {e}");
         }
@@ -1284,12 +1288,23 @@ impl LibraryService {
     pub fn reconcile_remote(
         &self,
         servers: &[crate::servers::RemoteServer],
-    ) -> (HashMap<i64, crate::servers::RemoteConfig>, bool) {
-        let (configs, changed) = crate::remote_sync::reconcile(&*self.repo, servers);
-        if changed {
+    ) -> crate::remote_sync::Reconciled {
+        let reconciled = crate::remote_sync::reconcile(&*self.repo, servers);
+        if reconciled.changed {
+            self.scan_state.flag_outdated();
+        }
+        reconciled
+    }
+
+    pub fn update_remote(
+        &self,
+        servers: &[crate::servers::RemoteServer],
+    ) -> crate::remote_sync::Reconciled {
+        let reconciled = self.reconcile_remote(servers);
+        if reconciled.changed {
             self.scan_state.mark_outdated(&*self.repo);
         }
-        (configs, changed)
+        reconciled
     }
 
     pub fn remote_syncing(&self) -> HashSet<String> {
@@ -1331,6 +1346,7 @@ impl LibraryService {
         let event_tx = self.event_tx.clone();
         let rescan = self.rescanner();
         let remote_sync = self.remote_sync.clone();
+        let scan_state = self.scan_state.clone();
         net_runtime::handle().spawn_blocking(move || {
             let mut changed = false;
             loop {
@@ -1353,6 +1369,9 @@ impl LibraryService {
                         changed,
                         &rescan,
                     );
+                    if changed {
+                        scan_state.mark_outdated(&*repo);
+                    }
                 }
             }
             if changed {
@@ -1502,7 +1521,7 @@ impl LibraryService {
     }
 
     pub fn refresh_after_source_change(&self) {
-        self.scan_state.mark_outdated(&*self.repo);
+        self.scan_state.flag_outdated();
         Self::spawn_scan(
             self.repo.clone(),
             self.event_tx.clone(),
@@ -2420,13 +2439,26 @@ fn finalize_rescan(
     folders_key: &str,
 ) {
     settle_derived_rows(repo, "scan");
-    if !state.outdated.load(Ordering::Acquire)
-        && let Err(e) = repo.set_scan_meta(fingerprint, folders_key)
-    {
-        log::error!("Failed to store scan fingerprint: {}", e);
-    }
+    store_fingerprint(repo, state, fingerprint, folders_key);
     if let Err(e) = repo.maintain_storage() {
         log::error!("Failed to maintain library storage: {}", e);
+    }
+}
+
+fn store_fingerprint(
+    repo: &dyn LibraryRepository,
+    state: &ScanState,
+    fingerprint: &str,
+    folders_key: &str,
+) {
+    if state.outdated.load(Ordering::Acquire) {
+        return;
+    }
+    if let Err(e) = repo.set_scan_meta(fingerprint, folders_key) {
+        log::error!("Failed to store scan fingerprint: {}", e);
+    }
+    if state.outdated.load(Ordering::Acquire) {
+        state.mark_outdated(repo);
     }
 }
 
@@ -2713,6 +2745,24 @@ mod tests {
         assert_eq!(ws.repo.scan_fingerprint().unwrap(), None);
         assert!(finish());
         assert!(up_to_date());
+    }
+
+    #[test]
+    fn a_change_made_while_the_fingerprint_is_being_stored_drops_it() {
+        let ws = Workspace::new();
+        let state = ScanState::default();
+        store_fingerprint(&ws.repo, &state, "old", "folders");
+        assert_eq!(ws.repo.scan_fingerprint().unwrap(), Some("old".into()));
+
+        let mut busy = ws.repo.open_scan_session().unwrap();
+        busy.clear().unwrap();
+        std::thread::scope(|scope| {
+            scope.spawn(|| store_fingerprint(&ws.repo, &state, "new", "folders"));
+            std::thread::sleep(Duration::from_millis(200));
+            state.flag_outdated();
+            busy.flush().unwrap();
+        });
+        assert_eq!(ws.repo.scan_fingerprint().unwrap(), None);
     }
 
     #[test]

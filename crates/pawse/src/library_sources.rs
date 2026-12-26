@@ -106,7 +106,8 @@ pub fn server_status(
     let status = match summary {
         _ if syncing => ServerStatus::Syncing,
         Some(s) if s.available => ServerStatus::Online,
-        _ => ServerStatus::Offline,
+        Some(_) => ServerStatus::Offline,
+        None => ServerStatus::Syncing,
     };
     (status, summary.map_or(0, |s| s.track_count))
 }
@@ -542,7 +543,7 @@ mod tests {
                 std::slice::from_ref(&online),
                 false
             ),
-            (ServerStatus::Offline, 0)
+            (ServerStatus::Syncing, 0)
         );
         online.available = false;
         assert_eq!(
@@ -551,7 +552,7 @@ mod tests {
         );
         assert_eq!(
             server_status(ServerKind::Subsonic, "other", &[], false),
-            (ServerStatus::Offline, 0)
+            (ServerStatus::Syncing, 0)
         );
     }
 

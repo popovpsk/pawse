@@ -4191,6 +4191,87 @@ mod tests {
     }
 
     #[test]
+    fn reconciling_remote_sources_waits_for_a_busy_database_and_drops_the_fingerprint() {
+        let (lib, path) = create_test_db();
+        let one = [RemoteSource {
+            uri: "me@http://one".into(),
+            name: "one".into(),
+        }];
+        let hold_the_write_lock = || {
+            let other = rusqlite::Connection::open(&path).unwrap();
+            other.execute_batch("BEGIN IMMEDIATE").unwrap();
+            other
+        };
+        lib.set_scan_meta("print", "folders").unwrap();
+
+        let other = hold_the_write_lock();
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            other.execute_batch("COMMIT").unwrap();
+        });
+        assert!(lib.reconcile_remote_sources("subsonic", &one).unwrap());
+        release.join().unwrap();
+        assert_eq!(lib.scan_fingerprint().unwrap(), None);
+
+        lib.set_scan_meta("print", "folders").unwrap();
+        let _other = hold_the_write_lock();
+        let asked = std::time::Instant::now();
+        assert!(!lib.reconcile_remote_sources("subsonic", &one).unwrap());
+        assert!(asked.elapsed() < std::time::Duration::from_secs(1));
+        assert_eq!(lib.scan_fingerprint().unwrap(), Some("print".into()));
+    }
+
+    #[test]
+    fn removing_one_server_drops_only_its_covers_and_keeps_foreign_keys_on() {
+        let (lib, path) = create_test_db();
+        let ids = servers(&lib, &["me@http://one", "me@http://two"]);
+        for (id, key) in ids.iter().zip(["one", "two"]) {
+            let song = RemoteSong {
+                album: Some(format!("Album {key}")),
+                cover_key: Some(key.into()),
+                cover_hash: Some(key.into()),
+                ..remote_song(key, &format!("Song {key}"))
+            };
+            let cover = RemoteCover {
+                hash: key.into(),
+                small: vec![1],
+                large: vec![2],
+                source_path: remote::cover_source("subsonic", *id, key),
+            };
+            lib.apply_remote_covers(*id, &[cover], &[]).unwrap();
+            lib.apply_remote_listing(*id, &[song]).unwrap();
+        }
+        let settle = || {
+            scan(&lib, vec![]);
+            lib.resolve_album_covers().unwrap();
+            lib.refresh_item_snapshots().unwrap();
+            lib.delete_orphaned_albums_and_artists().unwrap();
+        };
+        let hashes = || -> Vec<String> {
+            let mut hashes: Vec<String> = lib
+                .cover_art_hashes()
+                .unwrap()
+                .into_iter()
+                .map(|(hash, _)| hash)
+                .collect();
+            hashes.sort();
+            hashes
+        };
+        settle();
+        assert_eq!(hashes(), ["one", "two"]);
+
+        servers(&lib, &["me@http://two"]);
+        settle();
+        assert_eq!(hashes(), ["two"]);
+        assert_eq!(lib.albums().unwrap().len(), 1);
+        assert_eq!(count_rows(&path, "SELECT COUNT(*) FROM media_items"), 1);
+        assert!(
+            lib.set_track_cover(id_of(&lib, &paths(&lib)[0]), Some(999))
+                .is_err()
+        );
+    }
+
+    #[test]
     fn a_second_server_joins_the_tracks_of_a_first_one_that_is_offline() {
         let (lib, path) = create_test_db();
         let ids = servers(&lib, &["me@http://one", "me@http://two"]);
@@ -4400,6 +4481,27 @@ mod tests {
         lib.set_source_available(source, true).unwrap();
         scan(&lib, vec![]);
         assert_eq!(lib.playback_locators(id).unwrap(), vec![(remote, 0)]);
+    }
+
+    #[test]
+    fn a_listing_stored_during_the_first_scan_does_not_double_the_files_scanned_after_it() {
+        let (lib, path) = create_test_db();
+        music_folder(&lib, "/music");
+        let id = servers(&lib, &["me@http://one"])[0];
+        let mut session = lib.open_scan_session().unwrap();
+        session.clear().unwrap();
+        session
+            .add_track(scan_track("/music/a.flac", "Before"))
+            .unwrap();
+        session.flush().unwrap();
+        lib.apply_remote_listing(id, &[remote_song("1", "Before"), remote_song("2", "After")])
+            .unwrap();
+        session
+            .add_track(scan_track("/music/b.flac", "After"))
+            .unwrap();
+        session.finish().unwrap();
+        assert_eq!(paths(&lib), ["/music/a.flac", "/music/b.flac"]);
+        assert_eq!(count_rows(&path, "SELECT COUNT(*) FROM media_items"), 2);
     }
 
     #[test]

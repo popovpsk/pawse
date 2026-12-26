@@ -1,6 +1,6 @@
 use gpui::{
-    AnyElement, App, AppContext, Entity, Hsla, IntoElement, ParentElement, SharedString, Styled,
-    Window, div, prelude::FluentBuilder, px, svg,
+    AnyElement, App, AppContext, Entity, Global, Hsla, IntoElement, ParentElement, SharedString,
+    Styled, Window, div, prelude::FluentBuilder, px, svg,
 };
 use gpui_component::{
     Disableable, Icon, Sizable, WindowExt,
@@ -12,10 +12,13 @@ use gpui_component::{
 };
 use ui_components::settings::{SettingField, SettingGroup, SettingItem};
 
+use crate::library_service::LibraryService;
 use crate::library_sources::{ConnectState, LibrarySources, ServerStatus};
 use crate::localization::tr;
+use std::collections::HashSet;
 use std::sync::Arc;
 
+use crate::remote_sync::Reconciled;
 use crate::servers::torrent::TorrentHost;
 use crate::servers::{RemoteConfig, RemoteServer, ServerKind};
 use crate::services::Services;
@@ -25,6 +28,7 @@ use crate::settings_store::{
 use crate::theme_colors::Colors;
 
 const OFFLINE_RETRY: std::time::Duration = std::time::Duration::from_secs(60);
+const RECONCILE_RETRY: std::time::Duration = std::time::Duration::from_secs(2);
 pub(crate) const COUNT_COLUMN: f32 = 110.;
 const PEERS_COLUMN: f32 = 120.;
 pub(crate) const ICON_SIZE: f32 = 16.;
@@ -142,26 +146,86 @@ pub fn remote_servers(cx: &App) -> Vec<RemoteServer> {
     )
 }
 
-pub fn reconcile_sources(cx: &mut App) -> bool {
+pub fn reconcile_sources(cx: &mut App) {
     let servers = remote_servers(cx);
     let services = cx.global::<Services>();
-    let (configs, changed) = services.library.reconcile_remote(&servers);
-    services.remote_media.set_servers(configs);
-    changed
+    let reconciled = services.library.reconcile_remote(&servers);
+    services.remote_media.set_servers(reconciled.configs);
 }
 
-pub fn apply_remote_sources(cx: &mut App) {
-    if reconcile_sources(cx) {
+#[derive(Default)]
+struct SourceUpdate {
+    running: bool,
+    requested: bool,
+    changed: bool,
+    scrobbling: bool,
+    sync: HashSet<String>,
+}
+
+impl Global for SourceUpdate {}
+
+fn update_sources(sync: &[RemoteServer], scrobbling: bool, cx: &mut App) {
+    let update = cx.default_global::<SourceUpdate>();
+    update.requested = true;
+    update.scrobbling |= scrobbling;
+    update.sync.extend(sync.iter().map(RemoteServer::key));
+    if std::mem::replace(&mut update.running, true) {
+        return;
+    }
+    cx.spawn(async move |cx| {
+        while let Some((library, servers)) = cx.update(next_source_update) {
+            let reconciled = cx
+                .background_executor()
+                .spawn(async move { library.update_remote(&servers) })
+                .await;
+            if cx.update(|cx| finish_source_update(reconciled, cx)) {
+                cx.background_executor().timer(RECONCILE_RETRY).await;
+            }
+        }
+    })
+    .detach();
+}
+
+fn next_source_update(cx: &mut App) -> Option<(Arc<LibraryService>, Vec<RemoteServer>)> {
+    let update = cx.global_mut::<SourceUpdate>();
+    if !std::mem::take(&mut update.requested) {
+        update.running = false;
+        return None;
+    }
+    let library = cx.global::<Services>().library.clone();
+    Some((library, remote_servers(cx)))
+}
+
+fn finish_source_update(reconciled: Reconciled, cx: &mut App) -> bool {
+    cx.global::<Services>()
+        .remote_media
+        .set_servers(reconciled.configs);
+    let update = cx.global_mut::<SourceUpdate>();
+    update.changed |= reconciled.changed;
+    update.requested |= reconciled.failed;
+    if update.requested {
+        return reconciled.failed;
+    }
+    let changed = std::mem::take(&mut update.changed);
+    let scrobbling = std::mem::take(&mut update.scrobbling);
+    let sync = std::mem::take(&mut update.sync);
+    if changed {
         cx.global::<Services>()
             .library
             .refresh_after_source_change();
     }
+    if changed || scrobbling {
+        crate::scrobble_bridge::apply_settings(cx);
+    }
+    let mut servers = remote_servers(cx);
+    servers.retain(|server| sync.contains(&server.key()));
+    cx.global::<Services>().library.sync_remote(servers);
+    false
 }
 
 pub fn sync_all(cx: &mut App) {
-    apply_remote_sources(cx);
     let servers = remote_servers(cx);
-    cx.global::<Services>().library.sync_remote(servers);
+    update_sources(&servers, false, cx);
 }
 
 pub fn sync_offline(cx: &mut App) {
@@ -193,16 +257,14 @@ pub fn set_connecting(
 
 pub fn server_moved(config: &RemoteConfig, cx: &mut App) {
     match cx.global_mut::<SettingsStore>().update_server(config) {
-        Ok(true) => apply_remote_sources(cx),
+        Ok(true) => update_sources(&[], false, cx),
         Ok(false) => {}
         Err(e) => notify_save_error(cx, e),
     }
 }
 
 pub fn added(server: RemoteServer, cx: &mut App) {
-    apply_remote_sources(cx);
-    crate::scrobble_bridge::apply_settings(cx);
-    cx.global::<Services>().library.sync_remote(vec![server]);
+    update_sources(&[server], true, cx);
 }
 
 fn remove_server(server: &RemoteServer, cx: &mut App) {
@@ -212,7 +274,7 @@ fn remove_server(server: &RemoteServer, cx: &mut App) {
     if let Err(e) = removed {
         notify_save_error(cx, e);
     }
-    apply_remote_sources(cx);
+    update_sources(&[], false, cx);
     crate::scrobble_bridge::apply_settings(cx);
     let client = server.config.client();
     net_runtime::handle().spawn_blocking(move || client.forget());
@@ -371,10 +433,7 @@ pub fn server_list(state: &LibrarySources, kind: ServerKind, cx: &App) -> Option
                                     .loading(syncing)
                                     .disabled(syncing)
                                     .on_click(move |_, _, cx| {
-                                        apply_remote_sources(cx);
-                                        cx.global::<Services>()
-                                            .library
-                                            .sync_remote(vec![for_sync.clone()]);
+                                        update_sources(std::slice::from_ref(&for_sync), false, cx);
                                     }),
                             )
                         })

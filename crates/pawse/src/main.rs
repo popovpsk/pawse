@@ -198,8 +198,9 @@ fn open_main_window(
                 let has_servers = crate::remote_settings::has_servers(
                     cx.global::<crate::settings_store::SettingsStore>(),
                 );
-                if !folders.is_empty() || has_servers {
-                    cx.global::<Services>().library.clear_and_rescan(folders);
+                let library = cx.global::<Services>().library.clone();
+                if !folders.is_empty() || has_servers || library.has_tracks() {
+                    library.clear_and_rescan(folders);
                 }
                 crate::library_watcher::rebuild(cx);
                 crate::remote_settings::sync_all(cx);

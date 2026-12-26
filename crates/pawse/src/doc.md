@@ -901,7 +901,7 @@ Integrations:
   when it stops. A hold is checked on arrival and again when the timer fires.
 - `spawn_scan` reads `ScanState.folders`, set only by `request_rescan`, `watched_change`
   and `force_rescan`; scans started by a sync or source change reuse that list. So launch
-  calls `reconcile_sources` (drops the fingerprint only), not `apply_remote_sources`:
+  calls `reconcile_sources` (flags the catalog outdated only), not `update_sources`:
   the launch scan that follows brings the folder list.
 - Offline folders: `ScanScope::probe` marks a folder unavailable when `read_dir` fails,
   its first entry is an error, or it lists empty while `has_media_under` says the
@@ -924,7 +924,13 @@ Integrations:
   `finish`, which reads server rows and so sees everything committed until then; a flag
   raised later keeps the fingerprint from being stored and makes the next scan a real one.
   A scan started under the flag drops the fingerprint again: its first flush commits a
-  cleared catalog, which a restart must not take for an up-to-date one.
+  cleared catalog, which a restart must not take for an up-to-date one. `flag_outdated`
+  alone is for the UI thread: `mark_outdated` waits for a busy database, and the
+  transaction that switched the server already dropped the fingerprint. Anywhere else use
+  `mark_outdated`.
+- `store_fingerprint` looks at the flag again after storing: a change committed while it
+  waited for the database would otherwise be hidden from the next launch. With
+  `mark_outdated` raising the flag before it drops the fingerprint, either side cleans up.
 - `flush` runs whenever the indexer channel is empty, so the scan lock is not held while
   it parses. An indexer that stops before `Complete` drops the session without `finish`
   and sends `ScanFailed`; the fingerprint is stored only by `finalize_rescan` after a
@@ -957,7 +963,8 @@ Integrations:
 
 - Folder list from `settings.json` (`music_folders`), status and count from the `sources`
   table, joined by the pure `source_rows` / `server_status`. A folder is Offline (label
-  "Unavailable") when its source row says so, even mid-scan; else Scanning during a
+  "Unavailable") when its source row says so, even mid-scan; a server without an enabled
+  row is Syncing, since `update_sources` is still at work on it; else Scanning during a
   scan, else Online. The count is present bindings, not catalog rows, so an offline
   folder still shows its tracks.
 - Rows render every frame, so nothing there touches the DB: the entity caches rows and
@@ -1027,10 +1034,17 @@ Integrations:
 - Only a sync that changed something (songs, tags, covers, availability) drops the scan
   fingerprint and rescans; otherwise a launch keeps the local fast path. The launch
   scan also runs when only servers are configured, re-projecting a server-only library
-  from the cache.
+  from the cache, and when no source is left but the catalog still has tracks: the app
+  may have quit before the rescan that follows removing the last one.
 - Adding, removing or re-adding a server flips its `sources` row, which no listing
   reports (a re-added server with unchanged songs syncs as "nothing changed"), so
-  `apply_remote_sources` rescans whenever `reconcile_remote_sources` says a row flipped.
+  `update_sources` rescans whenever `reconcile_remote_sources` says a row flipped.
+- `update_sources` is the one way to bring `sources` in line with `settings.json` after
+  launch. It reconciles off the UI thread (the database may be busy with a scan), one at a
+  time, always from the current settings, and repeats every `RECONCILE_RETRY` until it is
+  stored: a server without an enabled row is skipped by every sync, so nothing else would
+  bring it back. The rescan, the scrobble targets of an added server and the requested
+  syncs wait for that, as they need the row's id.
 - Servers sync at launch and on demand. An unavailable one is retried every
   `OFFLINE_RETRY` and on window activation (`sync_offline`, skipped while a sync runs),
   pinging first so a dead server shows no "Syncing" flicker. Online servers are not

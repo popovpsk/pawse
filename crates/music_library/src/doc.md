@@ -59,14 +59,24 @@ scrobble engine (`scrobble/src/doc.md`); running the sound analysis
 ## Connections and locking
 
 - Three connections behind mutexes (`conn` for the UI, `scrobble_conn`,
-  `embedding_conn`); `ScanSession`, `apply_remote_listing` and `apply_remote_covers` open their own. A
-  writer waiting for a scan batch's write lock must not hold the mutex the UI reads
-  through (hence `embedding_coverage` reads on `conn`). WAL with a 5 s busy timeout: a
-  UI write mid-scan waits instead of failing.
+  `embedding_conn`); `ScanSession`, `apply_remote_listing`, `apply_remote_covers`,
+  `reconcile_local_sources`, `invalidate_scan_fingerprint` and a `reconcile_remote_sources`
+  that has something to write open their own. A writer waiting
+  for a scan batch's write lock must not hold the mutex the UI reads through (hence
+  `embedding_coverage` reads on `conn`). WAL with a 5 s busy timeout: a UI write mid-scan
+  waits instead of failing. Connections of a scan, a listing and a cover batch
+  (`open_background`) wait `BACKGROUND_BUSY_TIMEOUT` for each other: nobody is blocked on
+  them, and giving up throws the whole scan, listing or batch away.
 - A writer that reads before it writes uses `BEGIN IMMEDIATE`: a deferred transaction
-  that reads, sees another commit, then writes fails with `SQLITE_BUSY_SNAPSHOT`, which
-  the busy timeout does not retry (a like was lost this way). Any new read-then-write
+  that has read fails at once when it writes while another connection holds the lock or
+  has committed since: the busy timeout does not apply to it. Any new read-then-write
   path must do the same.
+- A query that runs under the write lock must stay linear without `ANALYZE` statistics:
+  they describe an empty catalog during a first sync and after a big server is removed.
+  `RELEASE_FAMILIES` and `PROJECTABLE_REMOTE_TRACKS` are written around that.
+- `delete_orphaned_albums_and_artists` deletes covers with `foreign_keys` off: no
+  `cover_art_id` column is indexed, so each deleted cover would scan every track and
+  item, and the statement only takes covers nothing refers to.
 
 ## Identity: sources, bindings, items
 
@@ -121,8 +131,10 @@ has no `add_cover` yet waits, or is inserted cover-less at `finish`), `flush()`,
 - A file whose `(path, offset)` has a binding in any local source (placeholder and
   disabled included) keeps its item and is re-pointed to the longest enabled root
   containing it, the placeholder only when none does: that heals the placeholder.
-- Other files are held until `finish` when the database has items or there is more than
-  one folder, then settled source by source in id order; a held file that fails to write
+- Other files are held until `finish` when the database has items, there is more than
+  one folder, or a server listing has been stored since (checked at each batch: a first
+  scan starts on an empty database, and its later files must still be matched against the
+  songs of a listing that lands meanwhile), then settled source by source in id order; a held file that fails to write
   is logged and skipped, since failing `finish` would stop retire and sweep for good.
 - A second binding of an item already written this scan (the same file in another
   folder) writes nothing unless its source has priority, which rewrites the row from
@@ -149,12 +161,13 @@ A server is a `sources` row and its songs are bindings with `source_key` = the s
 Nothing here depends on the kind beyond `'local'` versus not.
 
 - `reconcile_remote_sources(kind, …)` enables the configured sources of that kind and
-  disables the rest of that kind only; if the enabled set changed (the return value),
-  the caller must drop the scan fingerprint and rescan (the fast path fingerprints only
-  local folders).
+  disables the rest of that kind only. If the enabled set changed (the return value), it
+  drops the scan fingerprint in the same transaction (the fast path fingerprints only
+  local folders) and the caller must rescan. An unchanged set takes no write lock.
 - `apply_remote_listing` records a full listing in one `BEGIN IMMEDIATE` transaction on
   its own connection. Its upsert writes only when something differs, which is how
-  `RemoteSyncReport::changed` says a rescan is needed.
+  `RemoteSyncReport::changed` says a rescan is needed; it then drops the fingerprint
+  too, as does a `set_source_available` that changed something.
 - `apply_remote_covers` stores one batch of fetched covers: the images and the songs that
   show them in one transaction, so a concurrent scan's orphan-cover cleanup cannot delete
   an image first. It touches only the listed songs' `cover_key` and `cover_hash` and

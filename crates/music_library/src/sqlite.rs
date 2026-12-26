@@ -203,6 +203,13 @@ fn apply_pragmas(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
+fn open_background(db_path: &Path) -> Result<Connection> {
+    let conn = Connection::open(db_path)?;
+    apply_pragmas(&conn)?;
+    conn.busy_timeout(BACKGROUND_BUSY_TIMEOUT)?;
+    Ok(conn)
+}
+
 fn json_ids(ids: &[i64]) -> String {
     format!(
         "[{}]",
@@ -247,6 +254,8 @@ const ANALYZED_AT: &str = "analyzed_at";
 const ANALYZE_MAX_AGE_SECS: i64 = 24 * 60 * 60;
 const ANALYZE_DRIFT_SHARE: i64 = 4;
 const VACUUM_FREE_SHARE: i64 = 4;
+const BACKGROUND_BUSY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
+const DROP_SCAN_FINGERPRINT: &str = "DELETE FROM scan_meta WHERE key = 'fingerprint'";
 
 struct StableIds {
     albums: HashMap<String, i64>,
@@ -745,6 +754,12 @@ const SWEEP_UNREFERENCED_ITEMS: &str = "DELETE FROM media_items WHERE \
     AND NOT EXISTS (SELECT 1 FROM plays WHERE track_id = media_items.id) \
     AND NOT EXISTS (SELECT 1 FROM loves WHERE track_id = media_items.id)";
 
+const DROP_UNREFERENCED_COVERS: &str = "DELETE FROM cover_art WHERE id NOT IN ( \
+        SELECT cover_art_id FROM albums WHERE cover_art_id IS NOT NULL \
+        UNION SELECT cover_art_id FROM tracks WHERE cover_art_id IS NOT NULL \
+        UNION SELECT cover_art_id FROM media_items WHERE cover_art_id IS NOT NULL) \
+    AND hash NOT IN (SELECT cover_hash FROM remote_tracks WHERE cover_hash IS NOT NULL)";
+
 const REFRESH_ITEM_SNAPSHOTS: &str = "UPDATE media_items SET \
     title = c.title, artist = c.artist, album = c.album, duration_ms = c.duration_ms, \
     cover_art_id = c.cover_art_id, updated_at = ?1 \
@@ -1190,6 +1205,9 @@ fn apply_remote_listing(
          WHERE id = ?2",
         rusqlite::params![now, source_id],
     )?;
+    if report.changed() {
+        tx.execute(DROP_SCAN_FINGERPRINT, [])?;
+    }
     tx.commit()?;
     Ok(report)
 }
@@ -1630,7 +1648,7 @@ impl SqliteLibrary {
 impl LibraryRepository for SqliteLibrary {
     fn upsert_artist(&self, name: &str) -> Result<i64> {
         let mut conn = self.conn.lock().unwrap();
-        let tx = conn.transaction()?;
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let id = self.get_or_insert_artist(&tx, name)?;
         tx.commit()?;
         Ok(id)
@@ -1729,7 +1747,7 @@ impl LibraryRepository for SqliteLibrary {
         artist_ids: &[(i64, i32)],
     ) -> Result<i64> {
         let mut conn = self.conn.lock().unwrap();
-        let tx = conn.transaction()?;
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
 
         let title = track
             .title
@@ -2299,19 +2317,16 @@ impl LibraryRepository for SqliteLibrary {
             [],
         )?;
         tx.execute(
-            "DELETE FROM artists WHERE NOT EXISTS (SELECT 1 FROM album_artists WHERE album_artists.artist_id = artists.id)
-             AND NOT EXISTS (SELECT 1 FROM track_artists WHERE track_artists.artist_id = artists.id)
-             AND NOT EXISTS (SELECT 1 FROM track_album_artists WHERE track_album_artists.artist_id = artists.id)",
-            [],
-        )?;
-        tx.execute(
-            "DELETE FROM cover_art WHERE NOT EXISTS (SELECT 1 FROM albums WHERE albums.cover_art_id = cover_art.id)
-             AND NOT EXISTS (SELECT 1 FROM tracks WHERE tracks.cover_art_id = cover_art.id)
-             AND NOT EXISTS (SELECT 1 FROM media_items WHERE media_items.cover_art_id = cover_art.id)
-             AND NOT EXISTS (SELECT 1 FROM remote_tracks WHERE remote_tracks.cover_hash = cover_art.hash)",
+            "DELETE FROM artists WHERE id NOT IN (SELECT artist_id FROM album_artists \
+             UNION SELECT artist_id FROM track_artists \
+             UNION SELECT artist_id FROM track_album_artists)",
             [],
         )?;
         tx.commit()?;
+        conn.pragma_update(None, "foreign_keys", "OFF")?;
+        let dropped = conn.execute(DROP_UNREFERENCED_COVERS, []);
+        conn.pragma_update(None, "foreign_keys", "ON")?;
+        dropped?;
         Ok(())
     }
 
@@ -2465,7 +2480,7 @@ impl LibraryRepository for SqliteLibrary {
 
     fn resolve_album_artists(&self) -> Result<()> {
         let mut conn = self.conn.lock().unwrap();
-        let tx = conn.transaction()?;
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
 
         let mut explicit: HashMap<i64, Vec<i64>> = HashMap::new();
         {
@@ -3472,7 +3487,7 @@ impl LibraryRepository for SqliteLibrary {
     }
 
     fn reconcile_local_sources(&self, folders: &[LocalFolder]) -> Result<()> {
-        let mut conn = self.conn.lock().unwrap();
+        let mut conn = open_background(&self.db_path)?;
         let tx = conn.transaction()?;
         tx.execute("UPDATE sources SET enabled = 0 WHERE kind = 'local'", [])?;
         for folder in folders {
@@ -3540,8 +3555,23 @@ impl LibraryRepository for SqliteLibrary {
     }
 
     fn reconcile_remote_sources(&self, kind: &str, sources: &[RemoteSource]) -> Result<bool> {
-        let mut conn = self.conn.lock().unwrap();
-        let tx = conn.transaction()?;
+        let wanted: std::collections::BTreeSet<(String, String)> = sources
+            .iter()
+            .map(|source| (source.uri.clone(), source.name.clone()))
+            .collect();
+        let current: std::collections::BTreeSet<(String, String)> = {
+            let conn = self.conn.lock().unwrap();
+            let mut stmt =
+                conn.prepare("SELECT uri, name FROM sources WHERE kind = ?1 AND enabled = 1")?;
+            stmt.query_map([kind], |row| Ok((row.get(0)?, row.get(1)?)))?
+                .collect::<std::result::Result<_, _>>()?
+        };
+        if wanted == current {
+            return Ok(false);
+        }
+        let mut conn = Connection::open(&self.db_path)?;
+        apply_pragmas(&conn)?;
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let enabled_ids = |tx: &rusqlite::Transaction| -> Result<Vec<i64>> {
             let mut stmt =
                 tx.prepare("SELECT id FROM sources WHERE kind = ?1 AND enabled = 1 ORDER BY id")?;
@@ -3560,16 +3590,24 @@ impl LibraryRepository for SqliteLibrary {
             )?;
         }
         let changed = enabled_ids(&tx)? != before;
+        if changed {
+            tx.execute(DROP_SCAN_FINGERPRINT, [])?;
+        }
         tx.commit()?;
         Ok(changed)
     }
 
     fn set_source_available(&self, source_id: i64, available: bool) -> Result<bool> {
-        let conn = self.conn.lock().unwrap();
-        let changed = conn.execute(
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        let changed = tx.execute(
             "UPDATE sources SET available = ?1 WHERE id = ?2 AND available <> ?1",
             rusqlite::params![available, source_id],
         )?;
+        if changed > 0 {
+            tx.execute(DROP_SCAN_FINGERPRINT, [])?;
+        }
+        tx.commit()?;
         Ok(changed > 0)
     }
 
@@ -3604,8 +3642,7 @@ impl LibraryRepository for SqliteLibrary {
         source_id: i64,
         songs: &[RemoteSong],
     ) -> Result<RemoteSyncReport> {
-        let mut conn = Connection::open(&self.db_path)?;
-        apply_pragmas(&conn)?;
+        let mut conn = open_background(&self.db_path)?;
         apply_remote_listing(&mut conn, source_id, songs)
     }
 
@@ -3615,8 +3652,7 @@ impl LibraryRepository for SqliteLibrary {
         covers: &[RemoteCover],
         songs: &[RemoteSongCover],
     ) -> Result<bool> {
-        let mut conn = Connection::open(&self.db_path)?;
-        apply_pragmas(&conn)?;
+        let mut conn = open_background(&self.db_path)?;
         apply_remote_covers(&mut conn, source_id, covers, songs)
     }
 
@@ -3734,8 +3770,7 @@ impl LibraryRepository for SqliteLibrary {
     }
 
     fn invalidate_scan_fingerprint(&self) -> Result<()> {
-        let conn = self.conn.lock().unwrap();
-        conn.execute("DELETE FROM scan_meta WHERE key = 'fingerprint'", [])?;
+        open_background(&self.db_path)?.execute(DROP_SCAN_FINGERPRINT, [])?;
         Ok(())
     }
 
@@ -4493,8 +4528,7 @@ pub struct ScanSession {
 
 impl ScanSession {
     fn open(db_path: &Path) -> Result<Self> {
-        let conn = Connection::open(db_path)?;
-        apply_pragmas(&conn)?;
+        let conn = open_background(db_path)?;
 
         // Covers survive clear(), so seed the hash→id cache up front: most
         // covers on a re-scan resolve here with neither a thumbnail nor a SELECT.
@@ -4558,6 +4592,15 @@ impl ScanSession {
             self.conn.execute_batch("BEGIN IMMEDIATE")?;
             self.in_tx = true;
             self.tx_started = std::time::Instant::now();
+            if self.arrivals.is_none()
+                && self
+                    .conn
+                    .query_row("SELECT EXISTS(SELECT 1 FROM remote_tracks)", [], |row| {
+                        row.get(0)
+                    })?
+            {
+                self.arrivals = Some(Vec::new());
+            }
         }
         Ok(())
     }
@@ -4954,11 +4997,14 @@ impl ScanSession {
             return Ok(());
         }
         let source_id = source_for_path(&self.roots, &track.path);
+        if self.arrivals.is_none() {
+            self.begin()?;
+        }
         if !self.bindings.contains_key(&key)
             && let Some(arrivals) = &mut self.arrivals
         {
             arrivals.push(track);
-            return Ok(());
+            return self.maybe_commit();
         }
         self.begin()?;
         let item_id = if let Some(&(binding_id, item_id)) = self.bindings.get(&key)

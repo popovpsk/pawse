@@ -11,11 +11,15 @@ use crate::servers::{
     ServerKind, source_key,
 };
 
-pub fn reconcile(
-    repo: &dyn LibraryRepository,
-    servers: &[RemoteServer],
-) -> (HashMap<i64, RemoteConfig>, bool) {
+pub struct Reconciled {
+    pub configs: HashMap<i64, RemoteConfig>,
+    pub changed: bool,
+    pub failed: bool,
+}
+
+pub fn reconcile(repo: &dyn LibraryRepository, servers: &[RemoteServer]) -> Reconciled {
     let mut changed = false;
+    let mut failed = false;
     for kind in ServerKind::ALL {
         let sources: Vec<RemoteSource> = servers
             .iter()
@@ -27,7 +31,10 @@ pub fn reconcile(
             .collect();
         match repo.reconcile_remote_sources(kind.as_str(), &sources) {
             Ok(kind_changed) => changed |= kind_changed,
-            Err(e) => log::error!("Failed to reconcile {} sources: {e}", kind.title()),
+            Err(e) => {
+                log::error!("Failed to reconcile {} sources: {e}", kind.title());
+                failed = true;
+            }
         }
     }
     let ids = source_ids(repo);
@@ -38,7 +45,11 @@ pub fn reconcile(
                 .map(|id| (*id, server.config.clone()))
         })
         .collect();
-    (configs, changed)
+    Reconciled {
+        configs,
+        changed,
+        failed,
+    }
 }
 
 pub fn source_ids(repo: &dyn LibraryRepository) -> HashMap<String, i64> {
@@ -734,7 +745,7 @@ mod tests {
         scan_local(&repo, vec![local_track()]);
         let url = stub_server();
         let servers = vec![server(&url)];
-        let (configs, _) = reconcile(&repo, &servers);
+        let configs = reconcile(&repo, &servers).configs;
         let (&source_id, _) = configs.iter().next().unwrap();
 
         let outcome = sync(&repo, source_id, &servers[0].config);
@@ -771,7 +782,7 @@ mod tests {
         scan_local(&repo, vec![local_track()]);
         let url = stub_server();
         let servers = vec![server(&url)];
-        let (configs, _) = reconcile(&repo, &servers);
+        let configs = reconcile(&repo, &servers).configs;
         let (&source_id, _) = configs.iter().next().unwrap();
         sync(&repo, source_id, &servers[0].config).result.unwrap();
         scan_local(&repo, vec![local_track()]);
@@ -860,7 +871,7 @@ mod tests {
 
     fn subsonic_source(repo: &SqliteLibrary, url: &str) -> (i64, RemoteConfig) {
         let servers = vec![server(url)];
-        let (configs, _) = reconcile(repo, &servers);
+        let configs = reconcile(repo, &servers).configs;
         let (&source_id, _) = configs.iter().next().unwrap();
         (source_id, servers[0].config.clone())
     }
@@ -1068,7 +1079,7 @@ mod tests {
             listener.local_addr().unwrap().port()
         });
         let servers = vec![server(&dead)];
-        let (configs, _) = reconcile(&repo, &servers);
+        let configs = reconcile(&repo, &servers).configs;
         let (&source_id, _) = configs.iter().next().unwrap();
 
         let live = sync(&repo, source_id, &servers[0].config);
@@ -1177,7 +1188,7 @@ mod tests {
                 }),
             },
         ];
-        let (configs, _) = reconcile(&repo, &servers);
+        let configs = reconcile(&repo, &servers).configs;
         assert_eq!(configs.len(), 2);
         let (&source_id, config) = configs
             .iter()
@@ -1258,7 +1269,7 @@ mod tests {
         let url = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
         drop(listener);
         let servers = vec![server(&url)];
-        let (&source_id, _) = reconcile(&repo, &servers).0.iter().next().unwrap();
+        let (&source_id, _) = reconcile(&repo, &servers).configs.iter().next().unwrap();
 
         let outcome = sync(&repo, source_id, &servers[0].config);
         assert!(matches!(outcome.result, Err(RemoteError::Unreachable(_))));
