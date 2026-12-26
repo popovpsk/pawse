@@ -5,6 +5,7 @@ use gpui_component::theme::ThemeRegistry;
 
 const BUNDLED_THEMES: &[(&str, &str)] = &[
     ("adventure.json", include_str!("../themes/adventure.json")),
+    ("adwaita.json", include_str!("../themes/adwaita.json")),
     ("alduin.json", include_str!("../themes/alduin.json")),
     ("asciinema.json", include_str!("../themes/asciinema.json")),
     ("ayu.json", include_str!("../themes/ayu.json")),
