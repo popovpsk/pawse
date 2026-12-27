@@ -3,7 +3,7 @@
 The GPUI app: the files directly in `crates/pawse/src` that have no folder of their own.
 Folder modules (`library_views`, `track_list`, `servers`, `remote_media`, `cast`,
 `similar_tracks`, `tools`, `sleep_timer`, `cover_skin`, `main_view`, `spectrum_view`,
-`lyrics_blur`, `mini_player`, `normalization`) have their own
+`snow`, `lyrics_blur`, `mini_player`, `normalization`) have their own
 `doc.md`; the library crates have theirs.
 
 ## Files
@@ -30,6 +30,7 @@ App shell:
   loops at 30 fps out of phase would draw 60 frames; waking on the same ticks, their
   notifies land in one frame.
 - `single_instance.rs` — second-launch guard (Windows, Linux).
+- `seasonal_icon.rs` — the winter icon of the running app.
 - `tray_bridge.rs` — the notification-area icon and closing into it (Windows, Linux).
 - `settings_store.rs` — `SettingsStore` over `UserSettings` (`settings.json`).
   `settings_view.rs` — `build_settings_pages` (Appearance, General, Scrobbling, Library),
@@ -824,6 +825,10 @@ Integrations:
 - The spectrum toggle (`cover_spectrum_button` in `main_view.rs`) sits under the Full
   screen button and fades with it; it writes `spectrum_visible`, is dimmed with its own
   tooltip while there is no tap, and its icon is static.
+- Snow (`snow/doc.md`): the cover view decides when it falls and puts the cap on the
+  cover box, both boxes while covers slide; `MainView` paints the flakes under the
+  content (`main_view/doc.md`, `stage.rs`). The toggle (`cover_snow_button`) sits under
+  the spectrum one, exists only in season and writes `cover_snow`.
 - `CoverVolume` drives the footer's `Volume` entity through a vertical popup slider (also
   the narrow footer's volume button); the wheel over it goes to `Volume::wheel` (Volume)
   and stops there, since the popup floats over lists that would scroll too; a click
@@ -1522,6 +1527,20 @@ Engine, retry, rewrite rules: `scrobble/src/doc.md`; tables: `music_library/src/
 - One `flume` channel for the process: the sink is `TrayHost::sink`, read by a task
   that runs Show / Quit on the UI thread. The quit hook drops the icon first, so no
   ghost icon is left on Windows.
+
+## Seasonal icon (`seasonal_icon.rs`)
+
+- In the snow's season (`snow::season`) the running app shows the icon from
+  `ui_resources/assets/app-icon/winter/`: the Dock on macOS, windows and the
+  notification-area icon on Windows, only the notification-area icon on Linux. A closed
+  app shows its installed icon. It does not follow the snow button.
+- The date is read at start and every `DATE_CHECK`, so the icon changes back in an app
+  left open and without an update.
+- Windows takes it from resource 2 of the executable (`build.rs`); resource 1 stays the
+  normal icon, which Explorer and gpui's window class use. Windows opened later get it
+  through `observe_new::<Root>`, so every window's root view must be a `Root`.
+- `setup` runs before `tray_bridge::setup` and the first window: both read `winter`.
+- The installed icons are never replaced: that would need an update to undo.
 
 ## Error notices (`error_bridge.rs`)
 

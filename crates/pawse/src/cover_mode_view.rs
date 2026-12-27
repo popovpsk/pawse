@@ -23,6 +23,7 @@ use crate::now_playing::{NavigateToAlbumRequested, NavigateToArtistRequested};
 use crate::playback_status::StatusChanged;
 use crate::services::Services;
 use crate::settings_store::{SettingsStore, SpectrumStyle};
+use crate::snow::{Cap, SnowView};
 use crate::spectrum_view::{self, Placement, SpectrumView};
 use crate::theme_colors::Colors;
 use crate::track_progress_slider::TrackProgressSlider;
@@ -88,6 +89,8 @@ pub struct CoverModeView {
     show_queue: bool,
     controls_held: bool,
     spectrum: Entity<SpectrumView>,
+    show_snow: bool,
+    snow: Entity<SnowView>,
     ink_thumb: Option<usize>,
     cover_volume: Entity<CoverVolume>,
     progress: Entity<TrackProgressSlider>,
@@ -434,6 +437,7 @@ impl CoverModeView {
         let show_controls = settings.cover_show_controls();
         let show_spectrum = settings.spectrum_visible();
         let spectrum_style = settings.spectrum_style();
+        let show_snow = settings.cover_snow();
         let settings_subscription = cx.observe_global::<SettingsStore>(|this: &mut Self, cx| {
             let settings = cx.global::<SettingsStore>();
             let vals = (
@@ -442,6 +446,7 @@ impl CoverModeView {
                 settings.cover_show_controls(),
                 settings.spectrum_visible(),
                 settings.spectrum_style(),
+                settings.cover_snow(),
             );
             let current = (
                 this.show_artist,
@@ -449,6 +454,7 @@ impl CoverModeView {
                 this.show_controls,
                 this.show_spectrum,
                 this.spectrum_style,
+                this.show_snow,
             );
             if vals != current {
                 (
@@ -457,11 +463,13 @@ impl CoverModeView {
                     this.show_controls,
                     this.show_spectrum,
                     this.spectrum_style,
+                    this.show_snow,
                 ) = vals;
                 cx.notify();
             }
         });
         let spectrum = cx.new(SpectrumView::new);
+        let snow = cx.new(SnowView::new);
 
         let is_playing = cx
             .global::<Services>()
@@ -502,6 +510,8 @@ impl CoverModeView {
             show_queue: false,
             controls_held: false,
             spectrum,
+            show_snow,
+            snow,
             ink_thumb: None,
             cover_volume,
             progress,
@@ -559,6 +569,10 @@ impl CoverModeView {
 
     pub fn spectrum(&self) -> &Entity<SpectrumView> {
         &self.spectrum
+    }
+
+    pub fn snow(&self) -> &Entity<SnowView> {
+        &self.snow
     }
 
     pub fn strip_height(&self, window: &Window, cx: &App) -> Option<f32> {
@@ -708,6 +722,7 @@ impl CoverModeView {
             self.end_cover_slide(cx);
             self.spectrum
                 .update(cx, |spectrum, cx| spectrum.set_wanted(false, cx));
+            self.snow.update(cx, |snow, _| snow.clear());
         }
         cx.notify();
     }
@@ -1116,6 +1131,17 @@ impl Render for CoverModeView {
         let wanted = self.active && spectrum != SpectrumSlot::Off;
         self.spectrum
             .update(cx, |spectrum, cx| spectrum.set_wanted(wanted, cx));
+        let snowing =
+            self.active && self.show_snow && self.is_playing && !self.track_title.is_empty();
+        let cap = self.snow.update(cx, |snow, cx| {
+            snow.set_falling(snowing && snow.in_season(), cx);
+            snow.cap()
+        });
+        let cap_room = match spectrum {
+            SpectrumSlot::Below { .. } => SPECTRUM_MARGIN_V,
+            _ => COVER_MARGIN,
+        };
+        let capped = |cover: Div| Cap::over(cap.as_ref(), cover, cover_w, cover_h, cap_room);
 
         let shadow = vec![BoxShadow {
             color: gpui::black().opacity(0.5),
@@ -1207,8 +1233,8 @@ impl Render for CoverModeView {
                     .flex()
                     .flex_row()
                     .gap(px(slide_gap))
-                    .child(first.flex_shrink_0())
-                    .child(second.flex_shrink_0())
+                    .child(capped(first).flex_shrink_0())
+                    .child(capped(second).flex_shrink_0())
                     .with_animation(
                         ("cm-cover-slide", seq),
                         Animation::new(COVER_SLIDE).with_easing(ease_out_quint()),
@@ -1223,16 +1249,18 @@ impl Render for CoverModeView {
                     ),
             )
         } else {
-            cover_layer(
-                thumb_img,
-                full_img,
-                cover_w,
-                cover_h,
-                COVER_RADIUS,
-                placeholder_bg,
-                placeholder_fg,
+            capped(
+                cover_layer(
+                    thumb_img,
+                    full_img,
+                    cover_w,
+                    cover_h,
+                    COVER_RADIUS,
+                    placeholder_bg,
+                    placeholder_fg,
+                )
+                .shadow(shadow),
             )
-            .shadow(shadow)
         };
 
         div()

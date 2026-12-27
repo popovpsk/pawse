@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use ksni::blocking::{Handle, TrayMethods};
 use ksni::menu::StandardItem;
 
-use crate::{EventSink, IconImage, TrayConfig, TrayError, TrayEvent, TrayLabels};
+use crate::{EventSink, IconImage, TrayConfig, TrayError, TrayEvent, TrayIcon, TrayLabels};
 
 pub struct Tray {
     handle: Handle<Item>,
@@ -19,7 +19,7 @@ impl Tray {
             title: config.title,
             show_label: menu_label(&config.labels.show),
             quit_label: menu_label(&config.labels.quit),
-            icons: config.icons.iter().map(argb_icon).collect(),
+            icons: config.icon.images.iter().map(argb_icon).collect(),
             sink,
             shown: shown.clone(),
         };
@@ -42,6 +42,12 @@ impl Tray {
             item.show_label = show;
             item.quit_label = quit;
         });
+    }
+
+    pub fn set_icon(&self, icon: &TrayIcon) -> Result<(), TrayError> {
+        let icons = icon.images.iter().map(argb_icon).collect();
+        self.handle.update(|item| item.icons = icons);
+        Ok(())
     }
 }
 

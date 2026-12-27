@@ -19,10 +19,12 @@ Not here: resolving the saved language and announcing a change (`pawse::localiza
 - `assets/` — only `icons/` is embedded. `app-icon/` and `pawse.svg` (the master it is
   generated from, `scripts/gen-icons.sh`) are read by path from `crates/pawse/Cargo.toml`
   (cargo-packager), `crates/pawse/build.rs` (winresource) and the Flatpak files.
+  `app-icon/winter/` is the seasonal icon (`pawse/src/doc.md`, "Seasonal icon"), rendered
+  art that `gen-icons.sh` does not produce.
 - `themes/` — one JSON per theme family.
 - `i18n/mod.rs` — `Strings` (the schema), `lang!`, `languages!`, `Lang`, the accessor methods,
   the active-language atomic. `i18n/<code>.rs` — one `pub static <CODE>: Strings` each.
-- `i18n/{cast,playlist_import,bit_perfect,view_menu,similar,artist_card,tools,spectrum,equalizer,tray,normalization}.rs` — feature
+- `i18n/{cast,playlist_import,bit_perfect,view_menu,similar,artist_card,tools,spectrum,snow,equalizer,tray,normalization}.rs` — feature
   tables: a struct, a `static` per language (all 20 in one file) and a `*_strings()` picker.
 
 ## Assets and themes

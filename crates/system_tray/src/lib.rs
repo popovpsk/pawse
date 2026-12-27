@@ -23,6 +23,11 @@ pub struct IconImage {
     pub rgba: Vec<u8>,
 }
 
+pub struct TrayIcon {
+    pub images: Vec<IconImage>,
+    pub resource: u16,
+}
+
 pub struct TrayLabels {
     pub show: String,
     pub quit: String,
@@ -32,7 +37,7 @@ pub struct TrayConfig {
     pub id: String,
     pub title: String,
     pub labels: TrayLabels,
-    pub icons: Vec<IconImage>,
+    pub icon: TrayIcon,
 }
 
 pub type EventSink = Arc<dyn Fn(TrayEvent) + Send + Sync>;
@@ -56,6 +61,10 @@ impl Tray {
 
     pub fn set_labels(&self, labels: &TrayLabels) {
         self.0.set_labels(labels);
+    }
+
+    pub fn set_icon(&self, icon: &TrayIcon) -> Result<(), TrayError> {
+        self.0.set_icon(icon)
     }
 
     #[cfg(target_os = "windows")]

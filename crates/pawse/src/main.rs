@@ -69,6 +69,7 @@ mod scrobble_import;
 mod scrobble_rules_settings;
 mod scrobble_settings;
 pub mod scrobble_store;
+pub mod seasonal_icon;
 pub mod server_scrobble;
 pub mod servers;
 pub mod services;
@@ -79,6 +80,7 @@ pub mod similar_tracks;
 #[cfg(not(target_os = "macos"))]
 pub mod single_instance;
 pub mod sleep_timer;
+pub mod snow;
 pub mod spectrum_view;
 pub mod subsonic_settings;
 pub mod tag_editor_view;
@@ -516,6 +518,7 @@ fn main() {
         crate::sleep_timer::setup(cx);
         crate::similar_tracks::setup(cx);
         crate::normalization::setup(cx);
+        crate::seasonal_icon::setup(cx);
         #[cfg(not(target_os = "macos"))]
         crate::tray_bridge::setup(cx);
 

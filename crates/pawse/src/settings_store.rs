@@ -636,6 +636,8 @@ pub struct UserSettings {
     #[serde(default)]
     pub spectrum_frame_rate: SpectrumFrameRate,
     #[serde(default = "default_true")]
+    pub cover_snow: bool,
+    #[serde(default = "default_true")]
     pub header_in_title_bar: bool,
     #[serde(default)]
     pub blur_background: BlurBackground,
@@ -797,6 +799,7 @@ impl Default for UserSettings {
             spectrum_tilt: SpectrumTilt::default(),
             spectrum_smoothing: SpectrumSmoothing::default(),
             spectrum_frame_rate: SpectrumFrameRate::default(),
+            cover_snow: true,
             header_in_title_bar: true,
             blur_background: BlurBackground::default(),
             blur_intensity: BLUR_INTENSITY_DEFAULT,
@@ -1832,6 +1835,15 @@ impl SettingsStore {
         self.save()
     }
 
+    pub fn cover_snow(&self) -> bool {
+        self.settings.cover_snow
+    }
+
+    pub fn set_cover_snow(&mut self, on: bool) -> anyhow::Result<()> {
+        self.settings.cover_snow = on;
+        self.save()
+    }
+
     pub fn spectrum_style(&self) -> SpectrumStyle {
         self.settings.spectrum_style
     }
@@ -2694,6 +2706,7 @@ mod tests {
             spectrum_tilt: SpectrumTilt::Gentle,
             spectrum_smoothing: SpectrumSmoothing::Twelfth,
             spectrum_frame_rate: SpectrumFrameRate::Efficient,
+            cover_snow: false,
             header_in_title_bar: true,
             blur_background: BlurBackground::default(),
             blur_intensity: 12.5,
@@ -2813,6 +2826,7 @@ mod tests {
         assert_eq!(back.network_cache_gb, 8);
         assert_eq!(back.equalizer, settings.equalizer);
         assert!(back.header_in_title_bar);
+        assert!(!back.cover_snow);
         assert!(back.window_blur);
         assert_eq!(back.window_blur_opacity, 60.);
         assert!(!back.lyrics_wave);

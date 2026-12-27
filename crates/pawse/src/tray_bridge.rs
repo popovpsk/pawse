@@ -1,9 +1,12 @@
 use std::sync::Arc;
 
 use gpui::{App, Global};
-use system_tray::{EventSink, IconImage, Tray, TrayConfig, TrayError, TrayEvent, TrayLabels};
+use system_tray::{
+    EventSink, IconImage, Tray, TrayConfig, TrayError, TrayEvent, TrayIcon, TrayLabels,
+};
 
 use crate::localization::{LangChanged, tr};
+use crate::seasonal_icon;
 use crate::services::Services;
 use crate::settings_store::SettingsStore;
 
@@ -11,6 +14,12 @@ const ICON_PNGS: [&[u8]; 2] = [
     include_bytes!("../../ui_resources/assets/app-icon/32x32.png"),
     include_bytes!("../../ui_resources/assets/app-icon/128x128.png"),
 ];
+const WINTER_ICON_PNGS: [&[u8]; 2] = [
+    include_bytes!("../../ui_resources/assets/app-icon/winter/32x32.png"),
+    include_bytes!("../../ui_resources/assets/app-icon/winter/128x128.png"),
+];
+
+const APP_ICON_RESOURCE: u16 = 1;
 
 struct TrayHost {
     tray: Option<Tray>,
@@ -98,11 +107,12 @@ fn apply(wanted: bool, cx: &mut App) {
     }
     let generation = host.generation;
     let sink = host.sink.clone();
+    let winter = seasonal_icon::winter(cx);
     #[cfg(target_os = "linux")]
     {
         let task = cx
             .background_executor()
-            .spawn(async move { Tray::new(config(), sink) });
+            .spawn(async move { Tray::new(config(winter), sink) });
         cx.spawn(async move |cx| {
             let result = task.await;
             cx.update(|cx| install(generation, result, cx));
@@ -110,7 +120,7 @@ fn apply(wanted: bool, cx: &mut App) {
         .detach();
     }
     #[cfg(target_os = "windows")]
-    install(generation, Tray::new(config(), sink), cx);
+    install(generation, Tray::new(config(winter), sink), cx);
 }
 
 fn install(generation: u64, result: Result<Tray, TrayError>, cx: &mut App) {
@@ -133,12 +143,37 @@ fn relabel(cx: &mut App) {
     }
 }
 
-fn config() -> TrayConfig {
+pub fn refresh_icon(cx: &mut App) {
+    let Some(host) = cx.try_global::<TrayHost>() else {
+        return;
+    };
+    if let Some(tray) = &host.tray {
+        if let Err(err) = tray.set_icon(&icon(seasonal_icon::winter(cx))) {
+            log::warn!("{err}");
+        }
+    } else if host.wanted {
+        apply(true, cx);
+    }
+}
+
+fn config(winter: bool) -> TrayConfig {
     TrayConfig {
         id: "pawse".into(),
         title: "Pawse".into(),
         labels: labels(),
-        icons: ICON_PNGS.into_iter().filter_map(decode_icon).collect(),
+        icon: icon(winter),
+    }
+}
+
+fn icon(winter: bool) -> TrayIcon {
+    let (pngs, resource) = if winter {
+        (WINTER_ICON_PNGS, seasonal_icon::WINTER_RESOURCE)
+    } else {
+        (ICON_PNGS, APP_ICON_RESOURCE)
+    };
+    TrayIcon {
+        images: pngs.into_iter().filter_map(decode_icon).collect(),
+        resource,
     }
 }
 

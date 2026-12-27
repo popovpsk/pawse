@@ -43,7 +43,8 @@ members = [
     "crates/text_blur",
     "crates/system_tray",
     "crates/secret_store",
-    "crates/window_level"
+    "crates/window_level",
+    "crates/app_icon"
 ]
 
 default-members = ["crates/pawse"]

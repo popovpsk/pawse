@@ -63,6 +63,7 @@ torrent = { path = "../torrent" }
 scrobble = { path = "../scrobble" }
 secret_store = { path = "../secret_store" }
 window_level = { path = "../window_level" }
+app_icon = { path = "../app_icon" }
 discord = { path = "../discord" }
 updater = { path = "../updater", default-features = false }
 sys-locale = "0.3"

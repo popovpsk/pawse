@@ -3,6 +3,7 @@ use gpui::{App, Div, Entity, Hsla, ParentElement, Pixels, Styled, Window, div, p
 use crate::cover_backdrop::{self, Veil};
 use crate::cover_mode_view::CoverModeView;
 use crate::lyrics_view::LyricsPresentation;
+use crate::snow::SnowView;
 use crate::spectrum_view::SpectrumView;
 
 pub(super) struct Stage {
@@ -10,6 +11,7 @@ pub(super) struct Stage {
     pub queue_to_top: bool,
     pub title_bar_bg: Hsla,
     pub strip: Option<Strip>,
+    pub snow: Option<Snow>,
     pub lyrics: LyricsPresentation,
     #[cfg(target_os = "macos")]
     pub lights_hidden: bool,
@@ -19,6 +21,12 @@ pub(super) struct Strip {
     spectrum: Entity<SpectrumView>,
     height: Pixels,
     pub under_lyrics: bool,
+}
+
+pub(super) enum Snow {
+    Window(Entity<SnowView>),
+    Pane(Entity<SnowView>),
+    Cover(Entity<SnowView>),
 }
 
 impl Stage {
@@ -47,6 +55,14 @@ impl Stage {
                 height: px(height),
                 under_lyrics: full_screen,
             });
+        let snow = cover_mode.then(|| {
+            let snow = cover.snow().clone();
+            match (full_screen, backdrop) {
+                (true, true) => Snow::Window(snow),
+                (true, false) => Snow::Pane(snow),
+                (false, _) => Snow::Cover(snow),
+            }
+        });
         let lyrics = LyricsPresentation {
             bare_header: full_screen,
             tabs_t: if full_screen {
@@ -65,6 +81,7 @@ impl Stage {
             queue_to_top: full_screen && backdrop,
             title_bar_bg,
             strip,
+            snow,
             lyrics,
             #[cfg(target_os = "macos")]
             lights_hidden: full_screen && !cover.controls_shown() && !window.is_fullscreen(),

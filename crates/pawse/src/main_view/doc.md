@@ -25,11 +25,22 @@ the view-options menu (`library_views/doc.md`); the library indicator (`pawse/sr
 - `stage.rs` — `Stage`: everything Full screen cover mode changes in the root view,
   computed once per render from cover mode, the cover view and the backdrop (title bar
   background, the bare lyrics panel, the queue reaching up to the window top, the
-  silhouette `Strip` and where it runs, the
+  silhouette `Strip` and where it runs, the layer the `Snow` is painted in, the
   lyrics' `LyricsPresentation`, the traffic lights, which stay put in native fullscreen
   where AppKit shows its own bar); `Strip::layer`. `MainView::render` only applies these
   fields; a new Full screen difference goes into `Stage`, not into render as another
   condition.
+
+## Snow layer
+
+- The flakes (`snow/doc.md`) are painted once, under the content, in the lowest layer that
+  nothing opaque covers: the cover area with the chrome shown; in Full screen the pane
+  with cover area and lyrics, or over a backdrop the whole window, so they fall through
+  the transparent title bar too.
+- The window layer ends at the queue by a spacer that slides like the queue panel. The
+  spacer is in the tree whenever the queue is, for the same reason as the queue's cap
+  (`pawse/src/doc.md`, "Cover mode and backdrop"): mounted with Full screen, it would
+  start its slide alone.
 
 ## Caching
 

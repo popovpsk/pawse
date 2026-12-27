@@ -10,7 +10,7 @@ the labels and icon images (`crates/pawse/src/doc.md`, "Tray").
 
 ## Files
 
-- `lib.rs` — `Tray`, `TrayConfig`, `TrayLabels`, `IconImage` (RGBA), `TrayEvent`,
+- `lib.rs` — `Tray`, `TrayConfig`, `TrayLabels`, `TrayIcon`, `IconImage` (RGBA), `TrayEvent`,
   `EventSink`, `TrayError`; dispatch to the platform module.
 - `linux.rs` — StatusNotifierItem over D-Bus (`ksni`, pure-Rust `zbus` on `zruntime`).
 - `windows.rs` — `Shell_NotifyIcon` through `tray-icon` and its `muda` menu.
@@ -24,6 +24,7 @@ the labels and icon images (`crates/pawse/src/doc.md`, "Tray").
   invisible process behind.
 - `set_labels` changes the menu texts of the living icon: a new icon could land in another
   place in the tray, and on Linux it costs a fresh registration.
+- `set_icon` swaps the image of the living icon, for the same reason.
 - No `unsafe`: both backends are safe APIs, and the crate keeps the workspace's `forbid`.
 
 ### Linux
@@ -37,8 +38,8 @@ the labels and icon images (`crates/pawse/src/doc.md`, "Tray").
 - `new` blocks on D-Bus (connect, register with the watcher): call it off the UI thread.
   `ksni` runs the item on its own thread with its `zruntime` feature (`zbus/default-rt`),
   leaving `tokio` off so it does not require a Tokio runtime on the calling thread.
-- `set_labels` waits for that thread to emit `ItemsPropertiesUpdated`, a signal with no
-  reply, so unlike `new` it may run on the UI thread.
+- `set_labels` and `set_icon` wait for that thread to emit its signals, which have no
+  reply, so unlike `new` they may run on the UI thread.
 - Inside Flatpak (`/.flatpak-info`) the item owns no well-known name: the sandbox may not
   own `org.kde.StatusNotifierItem-*`.
 - The icon is sent as pixmaps (ARGB32, network byte order), every size given, so it does
@@ -49,8 +50,9 @@ the labels and icon images (`crates/pawse/src/doc.md`, "Tray").
 
 - `new` and drop on the UI thread: `tray-icon` creates a hidden window there and needs that
   thread's message loop (gpui's `GetMessageW` loop serves every window of the thread).
-- The icon is resource 1 of the executable (the app icon `winresource` embeds), loaded by
-  `tray-icon` at the system's small-icon size; the first `IconImage` is the fallback.
+- The icon is `TrayIcon::resource` of the executable (`winresource` embeds them), loaded by
+  `tray-icon` at the system's small-icon size; the first of `images` is the fallback.
+  Linux uses only `images`.
 - `tray-icon` keeps its event handler in a `OnceLock`: it can be set once per process
   (`muda`'s can be replaced). `install_handlers` sets both once and they forward to `SINK`,
   which every `new` replaces. `&` in labels is a mnemonic marker and is doubled.

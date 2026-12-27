@@ -45,6 +45,7 @@ use crate::queue_view::QueueView;
 use crate::scrobble_settings::{ScrobbleInputs, ScrobbleUiState};
 use crate::settings_store::{BlurBackground, SettingsStore, ui_scale};
 use crate::settings_view::SettingsSliders;
+use crate::snow::SnowView;
 use crate::theme_colors::Colors;
 
 const FOOTER_HEIGHT: f32 = 80.;
@@ -1046,12 +1047,18 @@ impl Render for MainView {
         let cover_mode = self.cover_mode;
         if cover_mode {
             let (lyrics, queue) = (self.show_lyrics, self.show_queue);
-            self.cover_mode_view
-                .update(cx, |view, _| view.set_panels(lyrics, queue));
+            self.cover_mode_view.update(cx, |view, cx| {
+                view.set_panels(lyrics, queue);
+                view.snow().update(cx, |snow, _| snow.refresh_season());
+            });
         }
-        let (chrome_visible, controls_t) = {
+        let (chrome_visible, controls_t, snow_in_season) = {
             let view = self.cover_mode_view.read(cx);
-            (view.chrome_visible(), view.controls_progress(cx))
+            (
+                view.chrome_visible(),
+                view.controls_progress(cx),
+                view.snow().read(cx).in_season(),
+            )
         };
 
         let title_bar = Colors::title_bar(cx);
@@ -1081,6 +1088,12 @@ impl Render for MainView {
             window,
             cx,
         );
+        let (window_snow, pane_snow, cover_snow) = match stage.snow {
+            Some(stage::Snow::Window(snow)) => (Some(snow), None, None),
+            Some(stage::Snow::Pane(snow)) => (None, Some(snow_layer(snow)), None),
+            Some(stage::Snow::Cover(snow)) => (None, None, Some(snow_layer(snow))),
+            None => (None, None, None),
+        };
         let bar_bg = cover_backdrop::chrome_bg(title_bar, veil);
         let panel_bg = cover_backdrop::panel_bg(background, veil);
         let muted = Colors::muted(cx);
@@ -1207,6 +1220,23 @@ impl Render for MainView {
             .when_some(backdrop, |d, frame| {
                 d.child(cover_backdrop::layers(frame, background))
             })
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
+                    .flex()
+                    .child(div().flex_1().h_full().children(window_snow))
+                    .children((self.show_queue || self.queue_closing).then(|| {
+                        sliding(
+                            div().flex_shrink_0(),
+                            self.queue_width,
+                            self.queue_closing,
+                            ("queue-snow-slide-in", "queue-snow-slide-out"),
+                        )
+                    })),
+            )
             .children((self.show_queue || self.queue_closing).then(|| {
                 sliding(
                     div().absolute().top_0().right_0().h(px(bar_height)).when(
@@ -1236,6 +1266,7 @@ impl Render for MainView {
                         d.mr_4()
                     })
                     .when(cover_mode, |d| d.relative())
+                    .children(cover_snow)
                     .when_some(area_strip, |d, strip| d.child(strip.layer()))
                     .child(if cover_mode {
                         self.cover_mode_view.clone().into_any_element()
@@ -1255,7 +1286,10 @@ impl Render for MainView {
                                 .size_full()
                                 .when(!chrome_visible, |d| d.opacity(controls_t))
                                 .child(cover_chrome_button(chrome_visible, tab_colors, cx))
-                                .child(cover_spectrum_button(tab_colors, cx)),
+                                .child(cover_spectrum_button(tab_colors, cx))
+                                .children(
+                                    snow_in_season.then(|| cover_snow_button(tab_colors, cx)),
+                                ),
                         )
                     });
                 let lyrics_changed = self
@@ -1323,6 +1357,7 @@ impl Render for MainView {
                             .overflow_hidden()
                             .flex()
                             .relative()
+                            .children(pane_snow)
                             .when_some(pane_strip, |d, strip| d.child(strip.layer()))
                             .child(content)
                             .children(lyrics_panel),
@@ -1483,6 +1518,40 @@ fn cover_spectrum_button(colors: TabColors, cx: &mut Context<MainView>) -> impl 
                 .size(px(20.))
                 .text_color(fg),
         )
+}
+
+fn snow_layer(snow: Entity<SnowView>) -> gpui::Div {
+    div().absolute().top_0().left_0().size_full().child(snow)
+}
+
+fn cover_snow_button(colors: TabColors, cx: &mut Context<MainView>) -> impl IntoElement {
+    let on = cx.global::<SettingsStore>().cover_snow();
+    let strings = ui_resources::i18n::snow_strings();
+    let (label, fg) = if on {
+        (strings.hide.clone(), colors.primary)
+    } else {
+        (strings.show.clone(), colors.foreground)
+    };
+    let hover_bg = colors.hover_bg;
+
+    div()
+        .id("cover_snow_toggle")
+        .absolute()
+        .top(px(92.))
+        .left(px(12.))
+        .size(px(36.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
+        .hover(move |s| s.bg(hover_bg))
+        .on_click(move |_, _, cx| {
+            if let Err(e) = cx.global_mut::<SettingsStore>().set_cover_snow(!on) {
+                crate::settings_store::notify_save_error(cx, e);
+            }
+        })
+        .child(svg().path("icons/s1-snow.svg").size(px(20.)).text_color(fg))
 }
 
 fn cover_chrome_button(
