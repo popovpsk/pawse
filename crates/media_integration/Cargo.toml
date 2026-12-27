@@ -23,7 +23,7 @@ souvlaki = "0.9"
 log = { workspace = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-zbus = { version = "5.18", default-features = false, features = ["async-io"] }
+zbus = { version = "6.9", default-features = false, features = ["default-rt", "service"] }
 futures-lite = { version = "2.6", default-features = false, features = ["std"] }
 async-io = "2.6"
 log = { workspace = true }

@@ -9,7 +9,7 @@ log = { workspace = true }
 thiserror = "2.0"
 
 [target.'cfg(target_os = "linux")'.dependencies]
-ksni = { version = "0.3.7", default-features = false, features = ["async-io", "blocking"] }
+ksni = { version = "0.4", default-features = false, features = ["zruntime", "blocking"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 tray-icon = { version = "0.28", default-features = false }

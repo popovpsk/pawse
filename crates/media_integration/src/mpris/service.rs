@@ -64,23 +64,16 @@ async fn drive(state: Shared, commands: Sender<MediaCommand>, pending: Receiver<
             return;
         }
     };
-    let executor = connection.executor().clone();
-    let ticking = async move {
-        loop {
-            executor.tick().await;
-        }
-    };
-    futures_lite::future::or(emit_changes(&connection, &state, pending), ticking).await;
+    emit_changes(&connection, &state, pending).await;
 }
 
 async fn connect(state: Shared, commands: Sender<MediaCommand>) -> zbus::Result<Connection> {
-    zbus::connection::Builder::session()?
-        .name(BUS_NAME)?
+    zbus::connection::Builder::session()
+        .name(BUS_NAME)
         .allow_name_replacements(false)
         .replace_existing_names(false)
-        .serve_at(OBJECT_PATH, Root)?
-        .serve_at(OBJECT_PATH, Player::new(state, commands))?
-        .internal_executor(false)
+        .serve_at(OBJECT_PATH, Root)
+        .serve_at(OBJECT_PATH, Player::new(state, commands))
         .build()
         .await
 }

@@ -1622,3 +1622,13 @@ Owner's calls; ask before changing.
   part of the sleep timer. Like a pro CD player's single mode it cues the next track
   paused, so Play goes on from there. Its icon is the repeat arrow running into a bar,
   not a stop square.
+
+## Audit exception
+
+`RUSTSEC-2026-0724` (zbus < 6.9.0: a D-Bus message with an unknown header field drops the
+connection) is ignored in `.cargo/audit.toml`. Our own Linux crates (`media_integration`,
+`system_tray`) and the `zbus` 6 graph are on `>= 6.9.0`, but `zbus` 5.19.0 remains through
+`gpui_platform_linux` 0.3.0 (`accesskit_unix` 0.22, `ashpd` 0.13) and `gpui-component`
+1.0.0 (`gpui-base` 1.0.0 → `ashpd` 0.13); 5.x has no fixed release. Pawse runs as a user
+session app on the user's own session bus, not a privileged system-bus service. Drop the
+exception once `gpui_platform` and `gpui-component` move off `zbus` 5.

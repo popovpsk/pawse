@@ -5,7 +5,7 @@ use std::time::Instant;
 use flume::Sender;
 use zbus::interface;
 use zbus::object_server::SignalEmitter;
-use zbus::zvariant::{ObjectPath, Value};
+use zbus::{ObjectPath, Variant};
 
 use super::state::{Changes, State, volume_level};
 use crate::{MediaCommand, MediaPlaybackState};
@@ -145,7 +145,7 @@ impl Player {
     }
 
     #[zbus(property)]
-    fn metadata(&self) -> HashMap<&'static str, Value<'static>> {
+    fn metadata(&self) -> HashMap<&'static str, Variant<'static>> {
         metadata(&lock(&self.state))
     }
 
@@ -200,23 +200,23 @@ impl Player {
 pub(super) fn changed_properties(
     state: &State,
     changes: Changes,
-) -> HashMap<&'static str, Value<'static>> {
+) -> HashMap<&'static str, Variant<'static>> {
     let mut properties = HashMap::new();
     if changes.playback_status {
-        properties.insert("PlaybackStatus", Value::from(status_name(state.status())));
+        properties.insert("PlaybackStatus", Variant::from(status_name(state.status())));
     }
     if changes.metadata {
-        properties.insert("Metadata", Value::from(metadata(state)));
+        properties.insert("Metadata", Variant::from(metadata(state)));
     }
     if changes.can_play_pause {
-        properties.insert("CanPlay", Value::from(state.has_track()));
-        properties.insert("CanPause", Value::from(state.has_track()));
+        properties.insert("CanPlay", Variant::from(state.has_track()));
+        properties.insert("CanPause", Variant::from(state.has_track()));
     }
     if changes.can_seek {
-        properties.insert("CanSeek", Value::from(state.can_seek()));
+        properties.insert("CanSeek", Variant::from(state.can_seek()));
     }
     if changes.volume {
-        properties.insert("Volume", Value::from(state.volume()));
+        properties.insert("Volume", Variant::from(state.volume()));
     }
     properties
 }
@@ -229,29 +229,29 @@ fn status_name(status: MediaPlaybackState) -> &'static str {
     }
 }
 
-fn metadata(state: &State) -> HashMap<&'static str, Value<'static>> {
+fn metadata(state: &State) -> HashMap<&'static str, Variant<'static>> {
     let mut metadata = HashMap::new();
     metadata.insert(
         "mpris:trackid",
-        Value::from(ObjectPath::from_string_unchecked(state.track_id())),
+        Variant::from(ObjectPath::from_string_unchecked(state.track_id())),
     );
     let Some(track) = state.track() else {
         return metadata;
     };
     if track.length_us > 0 {
-        metadata.insert("mpris:length", Value::from(track.length_us));
+        metadata.insert("mpris:length", Variant::from(track.length_us));
     }
     if let Some(art_url) = &track.art_url {
-        metadata.insert("mpris:artUrl", Value::from(art_url.clone()));
+        metadata.insert("mpris:artUrl", Variant::from(art_url.clone()));
     }
     if !track.title.is_empty() {
-        metadata.insert("xesam:title", Value::from(track.title.clone()));
+        metadata.insert("xesam:title", Variant::from(track.title.clone()));
     }
     if !track.artist.is_empty() {
-        metadata.insert("xesam:artist", Value::from(vec![track.artist.clone()]));
+        metadata.insert("xesam:artist", Variant::from(vec![track.artist.clone()]));
     }
     if !track.album.is_empty() {
-        metadata.insert("xesam:album", Value::from(track.album.clone()));
+        metadata.insert("xesam:album", Variant::from(track.album.clone()));
     }
     metadata
 }

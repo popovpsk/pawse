@@ -12,7 +12,7 @@ the labels and icon images (`crates/pawse/src/doc.md`, "Tray").
 
 - `lib.rs` — `Tray`, `TrayConfig`, `TrayLabels`, `IconImage` (RGBA), `TrayEvent`,
   `EventSink`, `TrayError`; dispatch to the platform module.
-- `linux.rs` — StatusNotifierItem over D-Bus (`ksni`, pure-Rust `zbus` on `async-io`).
+- `linux.rs` — StatusNotifierItem over D-Bus (`ksni`, pure-Rust `zbus` on `zruntime`).
 - `windows.rs` — `Shell_NotifyIcon` through `tray-icon` and its `muda` menu.
 
 ## Rules
@@ -31,12 +31,12 @@ the labels and icon images (`crates/pawse/src/doc.md`, "Tray").
 - Spawned with `assume_sni_available(false)`: with no `org.kde.StatusNotifierWatcher`
   (GNOME without the AppIndicator extension, a sandbox without `--talk-name`), `new` fails
   instead of waiting for a watcher that may never come. Later the watcher going away or
-  coming back flips `is_shown` (`watcher_offline` / `watcher_online`); the service keeps
-  running. The flag starts `true` before `spawn`, so a `watcher_offline` racing the
+  coming back flips `is_shown` (`tray_unavailable` / `tray_available`); the service keeps
+  running. The flag starts `true` before `spawn`, so a `tray_unavailable` racing the
   return of `spawn` is not overwritten.
 - `new` blocks on D-Bus (connect, register with the watcher): call it off the UI thread.
-  `ksni` runs the item on its own thread; zbus must stay on `async-io`, since its `tokio`
-  feature would switch every zbus user in the build (gpui, accesskit) to tokio.
+  `ksni` runs the item on its own thread with its `zruntime` feature (`zbus/default-rt`),
+  leaving `tokio` off so it does not require a Tokio runtime on the calling thread.
 - `set_labels` waits for that thread to emit `ItemsPropertiesUpdated`, a signal with no
   reply, so unlike `new` it may run on the UI thread.
 - Inside Flatpak (`/.flatpak-info`) the item owns no well-known name: the sandbox may not

@@ -81,7 +81,7 @@ impl ksni::Tray for Item {
         }
     }
 
-    fn activate(&mut self, _x: i32, _y: i32) {
+    fn activate(&mut self, _x: i32, _y: i32, _xdg_token: Option<String>) {
         (self.sink)(TrayEvent::Show);
     }
 
@@ -89,25 +89,25 @@ impl ksni::Tray for Item {
         vec![
             StandardItem {
                 label: self.show_label.clone(),
-                activate: Box::new(|item: &mut Self| (item.sink)(TrayEvent::Show)),
+                activate: Box::new(|item: &mut Self, _| (item.sink)(TrayEvent::Show)),
                 ..Default::default()
             }
             .into(),
             ksni::MenuItem::Separator,
             StandardItem {
                 label: self.quit_label.clone(),
-                activate: Box::new(|item: &mut Self| (item.sink)(TrayEvent::Quit)),
+                activate: Box::new(|item: &mut Self, _| (item.sink)(TrayEvent::Quit)),
                 ..Default::default()
             }
             .into(),
         ]
     }
 
-    fn watcher_online(&self) {
+    fn tray_available(&self) {
         self.shown.store(true, Ordering::Relaxed);
     }
 
-    fn watcher_offline(&self, reason: ksni::OfflineReason) -> bool {
+    fn tray_unavailable(&self, reason: ksni::Error) -> bool {
         log::warn!("tray: status notifier watcher went offline: {reason:?}");
         self.shown.store(false, Ordering::Relaxed);
         true
